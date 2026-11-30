@@ -84,9 +84,11 @@ import {
   originalOptions,
 } from "./image-processing";
 import {
+  ImageRequestState,
   installImageRequestGuard,
   prepareImageContext,
 } from "./image-requests";
+import { RunBudget } from "./run-budget";
 import type { ChatImage, PreparedChatImage } from "../shared/chat-images";
 import type {
   Requests,
@@ -107,12 +109,25 @@ import type {
 
 interface ActiveRun {
   id: string;
+  budget: RunBudget;
   cancelled: boolean;
   done?: Promise<void>;
   sequence: number;
 }
 const fileTitle = (info: SessionInfo) =>
   info.name || info.firstMessage?.slice(0, 48) || "未命名会话";
+const toolImageCutoffEntry = "worklens.tool-image-cutoff";
+function readToolImageCutoff(manager: SessionManager) {
+  const entry = manager
+    .getBranch()
+    .findLast(
+      (entry) =>
+        entry.type === "custom" && entry.customType === toolImageCutoffEntry,
+    );
+  return entry?.type === "custom" && typeof entry.data === "string"
+    ? entry.data
+    : undefined;
+}
 interface SessionFile {
   info: SessionInfo;
   mtimeMs: number;
@@ -123,6 +138,7 @@ interface SessionFile {
 class SearchCancelled extends Error {}
 interface Runtime {
   manager: SessionManager;
+  imageRequests: ImageRequestState;
   session?: AgentSession;
   integrationConfiguration?: string;
   active?: ActiveRun;
@@ -931,11 +947,13 @@ export class AgentService {
     if (manager.getSessionId() !== id) throw new Error("会话标识不匹配");
     const runtime: Runtime = {
       manager,
+      imageRequests: new ImageRequestState(),
       phase: "idle",
       toolUpdates: new Map(),
       updated: info.modified.toISOString(),
       accountingDamaged: await auditSessionFile(info.path),
     };
+    runtime.imageRequests.omittedThrough = readToolImageCutoff(manager);
     this.refreshUsage(runtime);
     this.sessions.set(id, runtime);
     await this.evictIdleSessions(id);
@@ -1119,7 +1137,19 @@ export class AgentService {
           ...local,
         })
       ).session;
-      installImageRequestGuard(runtime.session.agent);
+      installImageRequestGuard(
+        runtime.session.agent,
+        runtime.imageRequests,
+        () => runtime.active?.budget,
+        (cutoff) => {
+          if (!runtime.active) return;
+          try {
+            runtime.manager.appendCustomEntry(toolImageCutoffEntry, cutoff);
+          } catch {
+            // The in-memory cutoff still applies while this branch is loaded.
+          }
+        },
+      );
       await runtime.session.bindExtensions({
         uiContext: {
           ...runtime.session.extensionRunner.getUIContext(),
@@ -1345,6 +1375,7 @@ export class AgentService {
     runtime.session = undefined;
     if (leaf) runtime.manager.branch(leaf);
     else runtime.manager.resetLeaf();
+    runtime.imageRequests.omittedThrough = readToolImageCutoff(runtime.manager);
     runtime.toolUpdates.clear();
   }
   private async restoreBranch(runtime: Runtime, leaf: string | null) {
@@ -1456,6 +1487,9 @@ export class AgentService {
           ],
         },
         model,
+        undefined,
+        runtime.imageRequests,
+        () => {},
       );
     }
     const skillCommand = parseSkillCommand(input.text);
@@ -1532,6 +1566,7 @@ export class AgentService {
               this.paths.sessions,
               { id },
             ),
+            imageRequests: new ImageRequestState(),
             phase: "idle",
             toolUpdates: new Map(),
             updated: new Date().toISOString(),
@@ -1574,6 +1609,7 @@ export class AgentService {
         this.sessions.set(id, runtime);
         const active: ActiveRun = {
           id: randomUUID(),
+          budget: new RunBudget(),
           cancelled: false,
           sequence: 0,
         };

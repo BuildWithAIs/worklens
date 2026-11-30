@@ -10,6 +10,8 @@ export async function mockServer(
     reply?: string;
     /** Delay before each response, like a model that takes time to answer. */
     delayMs?: number;
+    /** Keep issuing the requested tool until the client stops the run. */
+    repeatTool?: boolean;
   } = {},
 ) {
   const requests: any[] = [];
@@ -52,7 +54,7 @@ export async function mockServer(
         );
     };
     chunk({ role: "assistant" });
-    if (userText.startsWith("TOOL ") && !toolResult) {
+    if (userText.startsWith("TOOL ") && (!toolResult || options.repeatTool)) {
       const spec = JSON.parse(userText.slice(5));
       chunk({
         tool_calls: [

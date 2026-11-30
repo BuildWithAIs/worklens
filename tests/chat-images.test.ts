@@ -281,9 +281,11 @@ test("Pi receives multiple image blocks; events stay small; images survive resta
 });
 
 test.each([false, true])(
-  "model image preparation fails before accepting a prompt (existing conversation: %s)",
+  "model image preparation fails before accepting a prompt (reopened conversation: %s)",
   async (existing) => {
-    const { service, selection, server, paths, events } = await setup();
+    const setupResult = await setup();
+    const { selection, server, paths, events, runtime } = setupResult;
+    let { service } = setupResult;
     let conversationId: string | undefined;
     if (existing) {
       const first = await service.send({
@@ -301,6 +303,18 @@ test.each([false, true])(
           readdir(join(paths.userData, "runs")).then((files) => files.length),
         )
         .toBe(0);
+      // A loaded conversation can reuse its previous validated variants.
+      // Reopen to exercise a cold preflight against the saved history.
+      await service.shutdown();
+      const restored = new AgentService(
+        runtime,
+        paths,
+        (event) => events.push(event),
+        (text) => text,
+      );
+      cleanups.push(() => restored.shutdown());
+      await restored.initialize();
+      service = restored;
     }
     const before = conversationId
       ? await service.open(conversationId)

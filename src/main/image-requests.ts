@@ -1,7 +1,8 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
-import type { Context, Model, Api } from "@earendil-works/pi-ai";
+import type { Context, Model, Api, ImageContent } from "@earendil-works/pi-ai";
 import { CHAT_IMAGE_LIMITS } from "../shared/chat-images";
-import { processChatImage } from "./image-processing";
+import { processChatImage, type DecodedImage } from "./image-processing";
+import type { RunBudget } from "./run-budget";
 
 // Reasons shown to the model when a tool image cannot be included. Keep them
 // plain: the model may repeat them to the user.
@@ -23,13 +24,30 @@ const toolImageErrors = new Map([
   ["CHAT_IMAGE_TIMEOUT", "image processing timed out"],
   ["CHAT_IMAGE_BUSY", "image processing was busy"],
 ]);
-const tooManyImages =
-  "this conversation has more images than this model accepts in one request";
-
 const omittedToolImage = (reason: string) => ({
   type: "text" as const,
   text: `[Image omitted: ${reason}.] WorkLens could not include this tool image in the model request. The original tool result is retained. Tell the user which material could not be inspected, and do not claim to have analyzed this image.`,
 });
+
+const omittedHistoryImage = {
+  type: "text" as const,
+  text: "[Older tool image omitted from this request. The original tool result is retained.]",
+};
+
+export const TOOL_IMAGE_BATCH = 8;
+export const TOOL_IMAGE_HIGH_WATER = 16;
+
+type ImageVariant = Pick<DecodedImage, "data" | "mimeType" | "firstFrameOnly">;
+
+export class ImageRequestState {
+  omittedThrough?: string;
+  userImages?: {
+    policy: string;
+    source: ImageContent[];
+    variants: ImageVariant[];
+    requiresFullBudget: boolean;
+  };
+}
 
 export function imageRequestLimits(
   model: Pick<Model<Api>, "api" | "provider">,
@@ -53,92 +71,173 @@ export async function prepareImageContext<T extends Context>(
   context: T,
   model: Model<Api>,
   signal?: AbortSignal,
+  state = new ImageRequestState(),
+  rememberCutoff = (key: string) => {
+    state.omittedThrough = key;
+  },
 ): Promise<T> {
   if (!model.input.includes("image")) return context;
+  signal?.throwIfAborted();
   const limits = imageRequestLimits(model);
-  let count = 0;
-  const toolImages: string[] = [];
-  context.messages.forEach((message, index) => {
-    if (!Array.isArray(message.content)) return;
-    message.content.forEach((part, partIndex) => {
-      if (part.type !== "image") return;
-      count++;
-      if (message.role === "toolResult")
-        toolImages.push(`${index}:${partIndex}`);
-    });
-  });
-  if (!count) return context;
-  // Over the count limit, leave out the oldest tool images first. Only images
-  // the user attached are a hard limit, because they cannot be left out silently.
-  const excess = count - limits.count;
-  if (excess > toolImages.length) throw new Error("CHAT_IMAGE_REQUEST");
-  const dropped = new Set(toolImages.slice(0, Math.max(0, excess)));
-  // Share the image budget across the full retained history, including tool
-  // images. Leave room for text/tools; the final serialized payload is checked too.
-  const maxBytes = Math.min(
-    limits.encodedImage,
-    Math.floor((limits.request * 0.75) / (count - dropped.size)),
-  );
-  // Reuse isolated workers only within this pass through one request.
-  const decoderBatch = Symbol();
-  const messages: Context["messages"] = [];
-  for (const [index, message] of context.messages.entries()) {
+  const imageBudget = Math.floor(limits.request * 0.75);
+  const source: ImageContent[] = [];
+  const tools: {
+    key: string;
+    original: ImageContent;
+    variant?: ImageVariant;
+    failure?: string;
+  }[] = [];
+  for (const message of context.messages) {
     if (
-      message.role === "system" ||
-      message.role === "assistant" ||
-      typeof message.content === "string"
-    ) {
-      messages.push(message);
+      (message.role !== "user" && message.role !== "toolResult") ||
+      !Array.isArray(message.content)
+    )
       continue;
-    }
-    const content = [];
-    for (const [partIndex, part] of message.content.entries()) {
-      if (part.type !== "image") {
-        content.push(part);
-        continue;
-      }
-      if (dropped.has(`${index}:${partIndex}`)) {
-        content.push(omittedToolImage(tooManyImages));
-        continue;
-      }
-      try {
-        const resized = await processChatImage(
-          part,
-          {
-            maxWidth: limits.edge,
-            maxHeight: limits.edge,
-            maxBytes,
-            sourceBytes: CHAT_IMAGE_LIMITS.sourceBytes,
-            sourcePixels: CHAT_IMAGE_LIMITS.sourcePixels,
-            allowGif: message.role === "toolResult",
-            decoderBatch,
-          },
-          signal,
-        );
-        content.push({
-          ...part,
-          data: resized.data,
-          mimeType: resized.mimeType,
+    for (const [index, part] of message.content.entries()) {
+      if (part.type !== "image") continue;
+      if (message.role === "user") source.push(part);
+      else
+        tools.push({
+          key: JSON.stringify([message.toolCallId, message.timestamp, index]),
+          original: part,
         });
-        if (resized.firstFrameOnly)
-          content.push({
-            type: "text" as const,
-            text: "WorkLens image processing: only the first frame of this animated GIF is included. Later frames were not inspected. Tell the user about this limitation, and do not claim to have analyzed the animation or anything that happens after the first frame.",
-          });
-      } catch (error) {
-        // Cancellation must stop the request. A failed tool image, however,
-        // must not poison the current request or later turns in this history.
-        signal?.throwIfAborted();
-        const reason =
-          error instanceof Error
-            ? toolImageErrors.get(error.message)
-            : undefined;
-        if (message.role !== "toolResult" || !reason) throw error;
-        content.push(omittedToolImage(reason));
+    }
+  }
+  if (!source.length && !tools.length) return context;
+  if (source.length > limits.count) throw new Error("CHAT_IMAGE_REQUEST");
+
+  const decoderBatch = Symbol();
+  const encode = (image: ImageContent, maxBytes: number, allowGif = false) =>
+    processChatImage(
+      image,
+      {
+        maxWidth: limits.edge,
+        maxHeight: limits.edge,
+        maxBytes,
+        sourceBytes: CHAT_IMAGE_LIMITS.sourceBytes,
+        sourcePixels: CHAT_IMAGE_LIMITS.sourcePixels,
+        allowGif,
+        decoderBatch,
+      },
+      signal,
+    );
+
+  // Reuse the final user variants for tool turns and matching preflight. Keeping
+  // both passes in the decoder LRU can evict every image on every request.
+  const policy = JSON.stringify([
+    limits.edge,
+    limits.encodedImage,
+    imageBudget,
+  ]);
+  const cachedUsers = state.userImages;
+  let users: NonNullable<ImageRequestState["userImages"]>;
+  if (
+    !cachedUsers ||
+    cachedUsers.policy !== policy ||
+    cachedUsers.source.length !== source.length ||
+    !source.every(
+      (part, i) =>
+        part.mimeType === cachedUsers.source[i].mimeType &&
+        part.data === cachedUsers.source[i].data,
+    )
+  ) {
+    const variants: ImageVariant[] = [];
+    let bytes = 0;
+    for (const part of source) {
+      const variant = await encode(part, limits.encodedImage);
+      variants.push(variant);
+      bytes += variant.data.length;
+      if (bytes > imageBudget) break;
+    }
+    const requiresFullBudget = bytes > imageBudget;
+    if (requiresFullBudget) {
+      const cap = Math.min(
+        limits.encodedImage,
+        Math.floor(imageBudget / source.length),
+      );
+      for (const [index, part] of source.entries()) {
+        const variant = variants[index];
+        if (!variant || variant.data.length >= cap)
+          variants[index] = await encode(part, cap);
       }
     }
-    messages.push({ ...message, content });
+    users = { source, policy, variants, requiresFullBudget };
+    state.userImages = users;
+  } else users = cachedUsers;
+
+  // A cutoff applies only while that image is in the projected branch.
+  const carriedDrop =
+    tools.findIndex((tool) => tool.key === state.omittedThrough) + 1;
+  const batchDrop =
+    Math.max(
+      0,
+      Math.ceil((tools.length - TOOL_IMAGE_HIGH_WATER) / TOOL_IMAGE_BATCH),
+    ) * TOOL_IMAGE_BATCH;
+  let dropCount = users.requiresFullBudget
+    ? tools.length
+    : Math.max(
+        carriedDrop,
+        batchDrop,
+        source.length + tools.length - limits.count,
+      );
+  let totalBytes = users.variants.reduce(
+    (sum, part) => sum + part.data.length,
+    0,
+  );
+  for (const tool of tools.slice(dropCount)) {
+    try {
+      tool.variant = await encode(tool.original, limits.encodedImage, true);
+      totalBytes += tool.variant.data.length;
+    } catch (error) {
+      signal?.throwIfAborted();
+      const reason =
+        error instanceof Error ? toolImageErrors.get(error.message) : undefined;
+      if (!reason) throw error;
+      tool.failure = reason;
+    }
   }
+  if (totalBytes > imageBudget) {
+    const targetBytes = Math.floor(imageBudget * 0.75);
+    while (dropCount < tools.length && totalBytes > targetBytes)
+      totalBytes -= tools[dropCount++].variant?.data.length ?? 0;
+  }
+
+  let userIndex = 0;
+  let toolIndex = 0;
+  const messages = context.messages.map((message) => {
+    if (
+      (message.role !== "user" && message.role !== "toolResult") ||
+      !Array.isArray(message.content)
+    )
+      return message;
+    const content = message.content.flatMap<
+      ImageContent | { type: "text"; text: string }
+    >((part) => {
+      if (part.type !== "image") return [part];
+      if (message.role === "user") {
+        const variant = users.variants[userIndex++];
+        return [{ ...part, data: variant.data, mimeType: variant.mimeType }];
+      }
+      const index = toolIndex++;
+      if (index < dropCount) return [omittedHistoryImage];
+      const { variant, failure } = tools[index];
+      if (!variant)
+        return [omittedToolImage(failure ?? "image processing failed")];
+      const image = { ...part, data: variant.data, mimeType: variant.mimeType };
+      return variant.firstFrameOnly
+        ? [
+            image,
+            {
+              type: "text",
+              text: "WorkLens image processing: only the first frame of this animated GIF is included. Later frames were not inspected. Tell the user about this limitation, and do not claim to have analyzed the animation or anything that happens after the first frame.",
+            },
+          ]
+        : [image];
+    });
+    return { ...message, content };
+  });
+  signal?.throwIfAborted();
+  if (dropCount) rememberCutoff(tools[dropCount - 1].key);
   return { ...context, messages };
 }
 
@@ -155,18 +254,47 @@ export function assertImageRequestSize(payload: unknown, model: Model<Api>) {
     throw new Error("CHAT_IMAGE_REQUEST");
 }
 
-export function installImageRequestGuard(agent: Agent) {
+export function installImageRequestGuard(
+  agent: Agent,
+  state = new ImageRequestState(),
+  currentBudget?: () => RunBudget | undefined,
+  saveCutoff?: (cutoff: string) => void,
+) {
   const stream = agent.streamFunction;
   agent.streamFunction = async (model, context, options) => {
-    const prepared = await prepareImageContext(context, model, options?.signal);
-    return stream(model, prepared, {
+    const budget = currentBudget?.();
+    budget?.check();
+    let cutoff: string | undefined;
+    const prepared = await prepareImageContext(
+      context,
+      model,
+      options?.signal,
+      state,
+      (key) => {
+        cutoff = key;
+      },
+    );
+    const recordUsage = budget?.start(prepared.messages);
+    const response = await stream(model, prepared, {
       ...options,
+      // Let Pi retry at the session layer so those attempts pass this budget.
+      ...(budget && { maxRetries: 0 }),
       onPayload: async (payload, currentModel) => {
         const finalPayload =
           (await options?.onPayload?.(payload, currentModel)) ?? payload;
         assertImageRequestSize(finalPayload, currentModel);
+        if (cutoff && cutoff !== state.omittedThrough) {
+          state.omittedThrough = cutoff;
+          saveCutoff?.(cutoff);
+        }
         return finalPayload;
       },
     });
+    if (recordUsage)
+      void response.result().then(
+        (message) => recordUsage(message.usage),
+        () => {},
+      );
+    return response;
   };
 }
