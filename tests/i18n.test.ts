@@ -47,6 +47,12 @@ describe("internationalization resources", () => {
   });
 
   test("translates known main-process messages without rewriting unknown content", () => {
+    expect(systemText("Error: CHAT_RUN_BUDGET", "en")).toBe(
+      "This response reached its usage limit. Send a new message to continue.",
+    );
+    expect(systemText("CHAT_RUN_BUDGET", "zh")).toBe(
+      "本轮已达到用量上限。发送新消息可继续。",
+    );
     expect(systemText("模型尚未配置或不可用，请在设置中完成认证", "en")).toBe(
       "Connect a provider in Settings to use this model.",
     );

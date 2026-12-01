@@ -1252,6 +1252,8 @@ const en = {
     unsupportedReasoning:
       "This model doesn’t support the selected thinking level.",
     modelRequestFailed: "The model request failed.",
+    runBudgetReached:
+      "This response reached its usage limit. Send a new message to continue.",
     appClosing: "The app is closing.",
     conversationCouldNotBeOpened: "This conversation could not be opened.",
     conversationIdMismatch: "The conversation ID does not match.",

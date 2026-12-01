@@ -1183,6 +1183,7 @@ const zhCN = {
     modelRemoved: "模型已不在 Pi 目录中，请重新选择",
     unsupportedReasoning: "此模型不支持所选思考强度",
     modelRequestFailed: "模型请求失败",
+    runBudgetReached: "本轮已达到用量上限。发送新消息可继续。",
     appClosing: "应用正在退出",
     conversationCouldNotBeOpened: "会话不存在或 Pi 无法识别该文件",
     conversationIdMismatch: "会话标识不匹配",

@@ -374,6 +374,8 @@ export function imageFileError(text: string, language: AppLanguage) {
 
 export function systemText(text: string, language: AppLanguage) {
   const t = i18n.getFixedT(language);
+  if (text === "CHAT_RUN_BUDGET" || text === "Error: CHAT_RUN_BUDGET")
+    return t("system.runBudgetReached");
   let result = text
     .replaceAll("[redacted]", t("system.redacted"))
     .replaceAll("[已隐藏]", t("system.redacted"));

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Context, Model, Api } from "@earendil-works/pi-ai";
 import { Agent } from "@earendil-works/pi-agent-core";
@@ -10,7 +10,11 @@ import {
   assertImageRequestSize,
   installImageRequestGuard,
   imageRequestLimits,
+  ImageRequestState,
+  TOOL_IMAGE_BATCH,
+  TOOL_IMAGE_HIGH_WATER,
 } from "../src/main/image-requests";
+import * as imageProcessing from "../src/main/image-processing";
 import { imageDimensions } from "../src/shared/image-dimensions";
 import { validateChatImages } from "../src/main/chat-images";
 import { pngHeader, syntheticGif, syntheticPng } from "./image-fixtures";
@@ -225,35 +229,61 @@ test("large tool images are resized and oversized ones are omitted instead of bl
   ).rejects.toThrow("CHAT_IMAGE_DIMENSIONS");
 });
 
-test("all retained turns and tool images share the request budget", async () => {
-  const image = picture(syntheticPng(800, 800, true));
-  const context: Context = {
+test("oversized conversations omit tool images first and keep total image bytes within budget", async () => {
+  const large = picture(syntheticPng(800, 800, true));
+  const oversizedContext: Context = {
     messages: [
-      user(Array(8).fill(image)),
-      user(Array(8).fill(image)),
+      user(Array(8).fill(large)),
+      user(Array(8).fill(large)),
       {
         role: "toolResult",
         toolCallId: "synthetic-call",
         toolName: "read",
-        content: Array(8).fill(image),
+        content: Array(8).fill(large),
         isError: false,
         timestamp: 2,
       },
     ],
   };
   const prepared = await prepareImageContext(
-    context,
+    oversizedContext,
     model("anthropic-messages"),
   );
   expect(prepared.messages).toHaveLength(3);
+  let totalImageBytes = 0;
   for (const message of prepared.messages)
     for (const part of message.content) {
       if (typeof part !== "string" && part.type === "image")
-        expect(part.data.length).toBeLessThan((20_000_000 * 0.75) / 24);
+        totalImageBytes += part.data.length;
     }
-  // Bedrock accepts 20 images: the four oldest tool images are left out.
+  expect(totalImageBytes).toBeLessThanOrEqual(20_000_000 * 0.75);
+  // Tool images are omitted before user images are downscaled to fit the budget.
+  const omittedTools = prepared.messages[2].content as {
+    type: string;
+    text?: string;
+  }[];
+  expect(omittedTools.every((part) => part.type === "text")).toBe(true);
+  expect(omittedTools[0].text).toContain("Older tool image omitted");
+  expect(prepared.messages[0].content).toHaveLength(8);
+  expect(prepared.messages[1].content).toHaveLength(8);
+
+  // Bedrock accepts 20 images: when bytes fit, the four oldest tool images are omitted.
+  const small = picture(syntheticPng(32, 32));
   const bedrock = await prepareImageContext(
-    context,
+    {
+      messages: [
+        user(Array(8).fill(small)),
+        user(Array(8).fill(small)),
+        {
+          role: "toolResult",
+          toolCallId: "synthetic-call",
+          toolName: "read",
+          content: Array(8).fill(small),
+          isError: false,
+          timestamp: 2,
+        },
+      ],
+    },
     model("bedrock-converse-stream"),
   );
   const toolContent = bedrock.messages[2].content as {
@@ -265,11 +295,230 @@ test("all retained turns and tool images share the request budget", async () => 
     ...Array(4).fill("text"),
     ...Array(4).fill("image"),
   ]);
-  expect(toolContent[0].text).toContain("more images than this model accepts");
-  for (const part of toolContent.slice(4))
-    expect(part.data!.length).toBeLessThan((20_000_000 * 0.75) / 20);
+  expect(toolContent[0].text).toContain("Older tool image omitted");
   expect(bedrock.messages[0].content).toHaveLength(8);
   expect(bedrock.messages[1].content).toHaveLength(8);
+});
+
+test("appending new images keeps earlier encoded images byte-identical for KV cache stability", async () => {
+  const early = picture(syntheticPng(600, 600, true));
+  const crop = picture(syntheticPng(120, 120, true));
+  const targetModel = model("openai-completions");
+  const baseMessages: Context["messages"] = [
+    user([early]),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      role: "toolResult" as const,
+      toolCallId: `crop-${i}`,
+      toolName: "read",
+      content: [crop],
+      isError: false,
+      timestamp: i + 2,
+    })),
+  ];
+  const firstPass = await prepareImageContext(
+    { messages: baseMessages },
+    targetModel,
+  );
+  const firstEncoded = (firstPass.messages[0].content as any[])[0];
+
+  // Appending additional tool images within the retention window must not
+  // re-encode or change the format of the earliest image in the prompt prefix.
+  const laterMessages: Context["messages"] = [
+    ...baseMessages,
+    ...Array.from({ length: 8 }, (_, i) => ({
+      role: "toolResult" as const,
+      toolCallId: `crop-extra-${i}`,
+      toolName: "read",
+      content: [crop],
+      isError: false,
+      timestamp: i + 10,
+    })),
+  ];
+  const secondPass = await prepareImageContext(
+    { messages: laterMessages },
+    targetModel,
+  );
+  const secondEncoded = (secondPass.messages[0].content as any[])[0];
+  expect(secondEncoded.mimeType).toBe(firstEncoded.mimeType);
+  expect(secondEncoded.data).toBe(firstEncoded.data);
+});
+
+test("tool images are evicted in stateless batches so the prefix stays stable between cleanups", async () => {
+  const thumb = picture(syntheticPng(16, 16));
+  const targetModel = model("openai-completions");
+  const makeToolMessages = (n: number): Context["messages"] =>
+    Array.from({ length: n }, (_, i) => ({
+      role: "toolResult" as const,
+      toolCallId: `t-${i}`,
+      toolName: "read",
+      content: [thumb],
+      isError: false,
+      timestamp: i + 1,
+    }));
+
+  // Up to TOOL_IMAGE_HIGH_WATER (16), all tool images are retained.
+  const atHighWater = await prepareImageContext(
+    { messages: makeToolMessages(TOOL_IMAGE_HIGH_WATER) },
+    targetModel,
+  );
+  expect(
+    atHighWater.messages.every((m) => (m.content as any[])[0].type === "image"),
+  ).toBe(true);
+
+  // At HIGH_WATER + 1 (17), one batch (8) is omitted from the oldest end.
+  const justOver = await prepareImageContext(
+    { messages: makeToolMessages(TOOL_IMAGE_HIGH_WATER + 1) },
+    targetModel,
+  );
+  const justOverTypes = justOver.messages.map(
+    (m) => (m.content as any[])[0].type,
+  );
+  expect(justOverTypes.slice(0, TOOL_IMAGE_BATCH)).toEqual(
+    Array(TOOL_IMAGE_BATCH).fill("text"),
+  );
+  expect(justOverTypes.slice(TOOL_IMAGE_BATCH)).toEqual(
+    Array(TOOL_IMAGE_HIGH_WATER + 1 - TOOL_IMAGE_BATCH).fill("image"),
+  );
+
+  // Adding more images within the same batch window (up to HIGH_WATER + BATCH)
+  // keeps the exact same prefix (same 8 omitted, same retained bytes).
+  const laterInBatch = await prepareImageContext(
+    { messages: makeToolMessages(TOOL_IMAGE_HIGH_WATER + TOOL_IMAGE_BATCH) },
+    targetModel,
+  );
+  expect(laterInBatch.messages.slice(0, TOOL_IMAGE_HIGH_WATER + 1)).toEqual(
+    justOver.messages,
+  );
+
+  // One more image triggers the next batch eviction (16 omitted).
+  const nextBatch = await prepareImageContext(
+    {
+      messages: makeToolMessages(TOOL_IMAGE_HIGH_WATER + TOOL_IMAGE_BATCH + 1),
+    },
+    targetModel,
+  );
+  const nextBatchTypes = nextBatch.messages.map(
+    (m) => (m.content as any[])[0].type,
+  );
+  expect(nextBatchTypes.slice(0, TOOL_IMAGE_BATCH * 2)).toEqual(
+    Array(TOOL_IMAGE_BATCH * 2).fill("text"),
+  );
+  expect(nextBatchTypes.slice(TOOL_IMAGE_BATCH * 2)).toEqual(
+    Array(TOOL_IMAGE_HIGH_WATER + 1 - TOOL_IMAGE_BATCH).fill("image"),
+  );
+});
+
+test("a byte-limit cutoff survives a later count eviction and a restored branch", async () => {
+  const small = picture(syntheticPng(300, 300, true));
+  const large = picture(syntheticPng(650, 650, true));
+  const tiny = picture(syntheticPng(16, 16));
+  const messages: Context["messages"] = [
+    ...Array(8).fill(small),
+    ...Array(8).fill(large),
+    tiny,
+    large,
+  ].map((part, index) => ({
+    role: "toolResult",
+    toolCallId: `crop-${index}`,
+    toolName: "read",
+    content: [part],
+    isError: false,
+    timestamp: index + 1,
+  }));
+  const active = new ImageRequestState();
+  const target = model("openai-completions");
+  const first = await prepareImageContext(
+    { messages: messages.slice(0, 16) },
+    target,
+    undefined,
+    active,
+  );
+  expect(
+    first.messages
+      .slice(0, 10)
+      .every((m) => Array.isArray(m.content) && m.content[0].type === "text"),
+  ).toBe(true);
+  const reopened = new ImageRequestState();
+  reopened.omittedThrough = active.omittedThrough;
+  const second = await prepareImageContext(
+    { messages: messages.slice(0, 17) },
+    target,
+    undefined,
+    reopened,
+  );
+  expect(second.messages.slice(0, 16)).toEqual(first.messages);
+  const third = await prepareImageContext(
+    { messages },
+    target,
+    undefined,
+    reopened,
+  );
+  expect(third.messages.slice(0, 17)).toEqual(second.messages);
+});
+
+test("Bedrock keeps the same prefix when the reason for count eviction changes", async () => {
+  const thumb = picture(syntheticPng(16, 16));
+  const messages: Context["messages"] = [
+    user([thumb, thumb, thumb, thumb]),
+    ...Array.from({ length: 18 }, (_, index) => ({
+      role: "toolResult" as const,
+      toolCallId: `crop-${index}`,
+      toolName: "read",
+      content: [thumb],
+      isError: false,
+      timestamp: index + 2,
+    })),
+  ];
+  const target = model("bedrock-converse-stream");
+  const state = new ImageRequestState();
+  const first = await prepareImageContext(
+    { messages: messages.slice(0, -1) },
+    target,
+    undefined,
+    state,
+  );
+  const second = await prepareImageContext(
+    { messages },
+    target,
+    undefined,
+    state,
+  );
+  expect(second.messages.slice(0, -1)).toEqual(first.messages);
+});
+
+test("follow-up turns reuse the final variants of large user images", async () => {
+  const images = Array.from({ length: 8 }, () =>
+    picture(syntheticPng(1000, 1000, true)),
+  );
+  const context = { messages: [user(images)] };
+  const state = new ImageRequestState();
+  const target = model("openai-completions");
+  const decode = vi.spyOn(imageProcessing, "processChatImage");
+  try {
+    const first = await prepareImageContext(context, target, undefined, state);
+    expect(decode).toHaveBeenCalled();
+    expect(
+      first.messages[0].content.every(
+        (part, i) => part.data !== images[i].data,
+      ),
+    ).toBe(true);
+    decode.mockClear();
+    const second = await prepareImageContext(
+      {
+        messages: [
+          ...context.messages,
+          { role: "user", content: "Continue", timestamp: 2 },
+        ],
+      },
+      target,
+      undefined,
+      state,
+    );
+    expect(second.messages[0]).toEqual(first.messages[0]);
+    expect(decode).not.toHaveBeenCalled();
+  } finally {
+    decode.mockRestore();
+  }
 });
 
 test("user images over the count limit still block the request", async () => {
