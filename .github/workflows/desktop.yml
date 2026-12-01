@@ -39,4 +39,38 @@ jobs:
       # Windows checkouts convert line endings, which Prettier reports.
       - run: npx prettier --check src tests
         if: runner.os != 'Windows'
+      # Pi's find tool needs fd. Install it before tests so download failures
+      # surface here instead of as a tool assertion inside Vitest.
+      - name: Install fd for tests
+        shell: pwsh
+        run: |
+          $version = '10.5.2'
+          $platform, $sha256 = switch ("$env:RUNNER_OS-$env:RUNNER_ARCH") {
+            'macOS-ARM64' { 'aarch64-apple-darwin', '81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162' }
+            'macOS-X64' { 'x86_64-apple-darwin', '0f02e6000a8c896cd254cf4dccc7da1e604e77a32c6783609eed5e4cb07785e3' }
+            'Windows-ARM64' { 'aarch64-pc-windows-msvc', '0ee570ad513e6e1909642dbd79bf7177cf3457652e912c27726582c0f49df86e' }
+            'Windows-X64' { 'x86_64-pc-windows-msvc', '7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6' }
+            default { throw "No fd package for $env:RUNNER_OS/$env:RUNNER_ARCH" }
+          }
+          $package = "fd-v$version-$platform"
+          $extension = if ($IsWindows) { 'zip' } else { 'tar.gz' }
+          $asset = "$package.$extension"
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          $url = "https://github.com/sharkdp/fd/releases/download/v$version/$asset"
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 2 -TimeoutSec 30
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
+            throw "SHA-256 mismatch for $asset"
+          }
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+            $binary = 'fd.exe'
+          } else {
+            tar -xzf $archive -C $env:RUNNER_TEMP
+            if ($LASTEXITCODE -ne 0) { throw "Could not extract $asset" }
+            $binary = 'fd'
+          }
+          $binDir = Join-Path $env:RUNNER_TEMP $package
+          & (Join-Path $binDir $binary) --version
+          if ($LASTEXITCODE -ne 0) { throw "Could not run fd from $asset" }
+          $binDir >> $env:GITHUB_PATH
       - run: npm test
