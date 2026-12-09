@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useAppTranslation } from "@/i18n";
-import { systemText } from "@/lib/system-text";
+import { runBudgetDetail, systemText } from "@/lib/system-text";
 import { cn } from "@/lib/utils";
 import { parseRunError, type RunErrorKind } from "../../../../shared/run-error";
 import {
@@ -39,6 +39,8 @@ type Action = keyof RunErrorActions;
 const kindActions: Record<RunErrorKind, Action[]> = {
   unavailable: ["retry", "chooseModel"],
   rate_limit: ["retry", "chooseModel"],
+  // Continuing is a new message, not replaying a run with external effects.
+  run_budget: [],
   server: ["retry"],
   network: ["retry"],
   timeout: ["retry"],
@@ -67,6 +69,7 @@ const actionLabels = {
 const kindIcons: Record<RunErrorKind, LucideIcon> = {
   unavailable: CloudAlertIcon,
   rate_limit: GaugeIcon,
+  run_budget: GaugeIcon,
   server: ServerCrashIcon,
   network: WifiOffIcon,
   timeout: TimerOffIcon,
@@ -102,13 +105,16 @@ export function RunErrorCard() {
   const detailsId = useId();
   const { isCopied, copyToClipboard } = useCopyToClipboard();
 
-  const detail = error.code
-    ? systemText(error.code, language)
-    : error.detail
-      ? isAppText(error.detail)
-        ? systemText(error.detail, language)
-        : error.detail
-      : t(`runError.hints.${error.kind}`);
+  const budgetError = error.kind === "run_budget";
+  const detail = budgetError
+    ? runBudgetDetail(error.raw, language)
+    : error.code
+      ? systemText(error.code, language)
+      : error.detail
+        ? isAppText(error.detail)
+          ? systemText(error.detail, language)
+          : error.detail
+        : t(`runError.hints.${error.kind}`);
   const hasDetails =
     !error.code && !!error.raw && error.raw !== detail && !isAppText(error.raw);
   // Older failures stay readable, but their next steps no longer apply.
@@ -158,9 +164,21 @@ export function RunErrorCard() {
             </Button>
           )}
         </div>
-        <p className="aui-message-error-message text-muted-foreground mt-0.5 line-clamp-3 wrap-anywhere">
-          {detail}
-        </p>
+        {detail && (
+          <p
+            className={cn(
+              "aui-message-error-message text-muted-foreground mt-0.5 wrap-anywhere",
+              hasDetails && "line-clamp-3",
+            )}
+          >
+            {detail}
+          </p>
+        )}
+        {budgetError && (
+          <p className="text-muted-foreground mt-0.5 wrap-anywhere">
+            {t("runError.hints.run_budget")}
+          </p>
+        )}
         {available.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {available.map((action) => (

@@ -41,6 +41,26 @@ describe("parseRunError", () => {
     { raw: "Connection timed out", kind: "timeout" },
     { raw: "terminated", kind: "interrupted" },
     {
+      raw: "CHAT_RUN_BUDGET",
+      kind: "run_budget",
+      code: "CHAT_RUN_BUDGET",
+    },
+    {
+      raw: 'Error: Error: CHAT_RUN_BUDGET {"reason":"requests","requests":96,"requestLimit":96,"inputTokens":9600,"inputTokenLimit":8000000,"nextInputTokens":0}',
+      kind: "run_budget",
+      code: "CHAT_RUN_BUDGET",
+    },
+    {
+      raw: "CHAT_RUN_BUDGET: unrelated",
+      kind: "unknown",
+      detail: "CHAT_RUN_BUDGET: unrelated",
+    },
+    {
+      raw: "CHAT_RUN_BUDGET-extra",
+      kind: "unknown",
+      detail: "CHAT_RUN_BUDGET-extra",
+    },
+    {
       raw: "CHAT_IMAGE_TIMEOUT",
       kind: "image_processing",
       code: "CHAT_IMAGE_TIMEOUT",

@@ -254,6 +254,7 @@ const en = {
     titles: {
       unavailable: "The model service is temporarily unavailable",
       rate_limit: "Rate limit reached",
+      run_budget: "This response reached its WorkLens usage limit",
       server: "The model service returned an error",
       network: "Couldn’t connect to the model service",
       timeout: "The request timed out",
@@ -272,6 +273,8 @@ const en = {
     hints: {
       unavailable: "Try again later, or choose another model.",
       rate_limit: "Wait a moment, then try again.",
+      run_budget:
+        "Send a new message to continue. Completed actions are not rolled back.",
       server: "Try again later.",
       network: "Check your network or proxy settings, then try again.",
       timeout:
@@ -1252,8 +1255,13 @@ const en = {
     unsupportedReasoning:
       "This model doesn’t support the selected thinking level.",
     modelRequestFailed: "The model request failed.",
-    runBudgetReached:
-      "This response reached its usage limit. Send a new message to continue.",
+    runBudgetReached: "This response reached its WorkLens usage limit.",
+    runBudgetRequests:
+      "This response reached the model request limit ({{requests}} / {{requestLimit}} requests and {{inputTokens}} / {{inputTokenLimit}} cumulative input tokens).",
+    runBudgetTokens:
+      "This response reached the cumulative input token limit ({{inputTokens}} / {{inputTokenLimit}} tokens and {{requests}} / {{requestLimit}} requests).",
+    runBudgetProjectedTokens:
+      "The next request would exceed this response’s input token limit. Used {{inputTokens}} / {{inputTokenLimit}} tokens across {{requests}} / {{requestLimit}} requests. The next request would use about {{nextInputTokens}} more tokens.",
     appClosing: "The app is closing.",
     conversationCouldNotBeOpened: "This conversation could not be opened.",
     conversationIdMismatch: "The conversation ID does not match.",

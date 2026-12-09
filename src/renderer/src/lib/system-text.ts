@@ -1,4 +1,8 @@
-import i18n, { type AppLanguage } from "../i18n";
+import i18n, { languageTag, type AppLanguage } from "../i18n";
+import {
+  isRunBudgetError,
+  parseRunBudgetError,
+} from "../../../shared/run-budget-error";
 
 // Main-process and provider messages are untrusted runtime data. Translate only
 // known application-owned text and leave conversation/tool content untouched.
@@ -372,10 +376,34 @@ export function imageFileError(text: string, language: AppLanguage) {
   };
 }
 
+export function runBudgetDetail(text: string, language: AppLanguage) {
+  const budget = parseRunBudgetError(text);
+  if (!budget) return undefined;
+  const t = i18n.getFixedT(language);
+  const locale = languageTag(language);
+  const number = (value: number) => value.toLocaleString(locale);
+  const values = {
+    requests: number(budget.requests),
+    requestLimit: number(budget.requestLimit),
+    inputTokens: number(budget.inputTokens),
+    inputTokenLimit: number(budget.inputTokenLimit),
+    nextInputTokens: number(budget.nextInputTokens),
+  };
+  if (budget.reason === "requests")
+    return t("system.runBudgetRequests", values);
+  if (budget.reason === "input_tokens")
+    return t("system.runBudgetTokens", values);
+  return t("system.runBudgetProjectedTokens", values);
+}
+
 export function systemText(text: string, language: AppLanguage) {
   const t = i18n.getFixedT(language);
-  if (text === "CHAT_RUN_BUDGET" || text === "Error: CHAT_RUN_BUDGET")
-    return t("system.runBudgetReached");
+  if (isRunBudgetError(text)) {
+    const detail =
+      runBudgetDetail(text, language) ?? t("system.runBudgetReached");
+    const hint = t("runError.hints.run_budget");
+    return language === "zh" ? detail + hint : `${detail} ${hint}`;
+  }
   let result = text
     .replaceAll("[redacted]", t("system.redacted"))
     .replaceAll("[已隐藏]", t("system.redacted"));
