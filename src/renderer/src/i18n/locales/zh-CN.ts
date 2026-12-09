@@ -238,6 +238,7 @@ const zhCN = {
     titles: {
       unavailable: "模型服务暂时不可用",
       rate_limit: "已达到请求频率上限",
+      run_budget: "本轮达到 WorkLens 用量上限",
       server: "模型服务出错",
       network: "无法连接到模型服务",
       timeout: "请求超时",
@@ -256,6 +257,7 @@ const zhCN = {
     hints: {
       unavailable: "稍后重试，或换一个模型。",
       rate_limit: "稍等片刻再重试。",
+      run_budget: "发送新消息可继续。已完成的操作不会回滚。",
       server: "稍后重试。",
       network: "检查网络或代理设置后重试。",
       timeout: "请重试。如果经常超时，检查网络或代理设置。",
@@ -1183,7 +1185,13 @@ const zhCN = {
     modelRemoved: "模型已不在 Pi 目录中，请重新选择",
     unsupportedReasoning: "此模型不支持所选思考强度",
     modelRequestFailed: "模型请求失败",
-    runBudgetReached: "本轮已达到用量上限。发送新消息可继续。",
+    runBudgetReached: "本轮达到 WorkLens 用量上限。",
+    runBudgetRequests:
+      "本轮达到模型请求次数上限。已请求 {{requests}} / {{requestLimit}} 次，累计输入 {{inputTokens}} / {{inputTokenLimit}} Token。",
+    runBudgetTokens:
+      "本轮达到累计输入 Token 上限。已用 {{inputTokens}} / {{inputTokenLimit}} Token，已请求 {{requests}} / {{requestLimit}} 次。",
+    runBudgetProjectedTokens:
+      "下一次请求预计会超出本轮输入 Token 上限。已用 {{inputTokens}} / {{inputTokenLimit}} Token，已请求 {{requests}} / {{requestLimit}} 次。下次预计还需 {{nextInputTokens}} Token。",
     appClosing: "应用正在退出",
     conversationCouldNotBeOpened: "会话不存在或 Pi 无法识别该文件",
     conversationIdMismatch: "会话标识不匹配",

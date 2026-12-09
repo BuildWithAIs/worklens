@@ -158,6 +158,67 @@ for (const scenario of cases) {
   });
 }
 
+test("a budget error shows its full explanation and next step in a narrow pane", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.addStyleTag({
+    content: '[data-kind="run_budget"] { max-width: 340px }',
+  });
+  const error =
+    "CHAT_RUN_BUDGET " +
+    JSON.stringify({
+      reason: "projected_input_tokens",
+      requests: 7,
+      requestLimit: 96,
+      inputTokens: 7_742_000,
+      inputTokenLimit: 8_000_000,
+      nextInputTokens: 270_000,
+    });
+  await page.evaluate((error) => window.finishRequest({ error }), error);
+
+  const card = page.locator('[data-kind="run_budget"]');
+  const detail = card.locator(".aui-message-error-message");
+  const hint = card.getByText(
+    "Send a new message to continue. Completed actions are not rolled back.",
+    { exact: true },
+  );
+  await expect(card).toBeVisible();
+  await expect(detail).toContainText("7,742,000 / 8,000,000 tokens");
+  await expect(detail).toContainText("270,000 more tokens");
+  await expect(hint).toBeVisible();
+  await expect(card.getByRole("button")).toHaveCount(0);
+  for (const paragraph of [detail, hint]) {
+    expect(await paragraph.evaluate((node) => node.scrollHeight)).toBe(
+      await paragraph.evaluate((node) => node.clientHeight),
+    );
+  }
+});
+
+for (const error of [
+  "CHAT_RUN_BUDGET",
+  "Error: Error: CHAT_RUN_BUDGET {invalid}",
+]) {
+  test(`a budget error without usage details shows its next step (${error})`, async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.evaluate((error) => window.finishRequest({ error }), error);
+    const card = page.locator('[data-kind="run_budget"]');
+    await expect(card.locator(".aui-message-error-title")).toHaveText(
+      "This response reached its WorkLens usage limit",
+    );
+    await expect(card.locator(".aui-message-error-message")).toHaveCount(0);
+    await expect(
+      card.getByText(
+        "Send a new message to continue. Completed actions are not rolled back.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(card.getByRole("button")).toHaveCount(0);
+  });
+}
+
 test("provider errors show the provider's explanation and keep the original in Details", async ({
   page,
 }) => {
@@ -173,6 +234,10 @@ test("provider errors show the provider's explanation and keep the original in D
   );
   await expect(error.locator(".aui-message-error-message")).toHaveText(
     "Service is too busy. Try another provider.",
+  );
+  await expect(error.locator(".aui-message-error-message")).toHaveCSS(
+    "-webkit-line-clamp",
+    "3",
   );
   await expect(error.locator("pre")).toHaveCount(0);
   const details = error.getByRole("button", { name: "Details", exact: true });

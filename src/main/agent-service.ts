@@ -88,7 +88,7 @@ import {
   installImageRequestGuard,
   prepareImageContext,
 } from "./image-requests";
-import { RunBudget } from "./run-budget";
+import { RunBudget, RunBudgetExceededError } from "./run-budget";
 import type { ChatImage, PreparedChatImage } from "../shared/chat-images";
 import type {
   Requests,
@@ -1150,6 +1150,21 @@ export class AgentService {
           }
         },
       );
+      const session = runtime.session;
+      const stream = session.agent.streamFunction;
+      session.agent.streamFunction = async (...args) => {
+        try {
+          return await stream(...args);
+        } catch (error) {
+          // Pi can mistake token counts for transient HTTP status codes.
+          if (
+            error instanceof RunBudgetExceededError &&
+            session.autoRetryEnabled
+          )
+            session.setAutoRetryEnabled(false);
+          throw error;
+        }
+      };
       await runtime.session.bindExtensions({
         uiContext: {
           ...runtime.session.extensionRunner.getUIContext(),
@@ -1681,9 +1696,11 @@ export class AgentService {
           throw error;
         }
         active.done = Promise.resolve().then(async () => {
+          const session = runtime.session!;
+          const autoRetryEnabled = session.autoRetryEnabled;
           try {
             if (active.cancelled) return;
-            await runtime.session!.prompt(prompt, {
+            await session.prompt(prompt, {
               preflightResult: () => {
                 if (active.cancelled) throw new Error("Run cancelled");
               },
@@ -1693,7 +1710,7 @@ export class AgentService {
                 ...image,
               })),
             });
-            const last = [...runtime.session!.messages]
+            const last = [...session.messages]
               .reverse()
               .find((m) => m.role === "assistant");
             if (last && "stopReason" in last && last.stopReason === "error")
@@ -1706,6 +1723,8 @@ export class AgentService {
             runtime.phase = active.cancelled ? "cancelled" : "failed";
             if (!active.cancelled) runtime.error = this.redact(String(error));
           } finally {
+            if (session.autoRetryEnabled !== autoRetryEnabled)
+              session.setAutoRetryEnabled(autoRetryEnabled);
             if (active.cancelled) runtime.phase = "cancelled";
             runtime.updated = new Date().toISOString();
             let terminalPersisted = false;

@@ -3,9 +3,12 @@
 // Input is the redacted text stored on the message; history only keeps this
 // string, so classification must work from text alone.
 
+import { isRunBudgetError, runBudgetErrorCode } from "./run-budget-error";
+
 export type RunErrorKind =
   | "unavailable"
   | "rate_limit"
+  | "run_budget"
   | "server"
   | "network"
   | "timeout"
@@ -171,6 +174,8 @@ function parseBody(rest: string) {
 
 export function parseRunError(input: string | undefined): RunError {
   const raw = (input ?? "").trim();
+  if (isRunBudgetError(raw))
+    return { kind: "run_budget", code: runBudgetErrorCode, raw };
   const source = raw.replace(/^Error:\s*/, "");
   const code = /^(CHAT_IMAGE_[A-Z]+)\b/.exec(source)?.[1];
   if (code) {
