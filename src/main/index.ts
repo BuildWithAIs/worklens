@@ -166,6 +166,10 @@ else {
         connectors.jevConsent,
         mcpService,
         () => state.value.codemodeEnabled !== false,
+        () =>
+          state.value.backgroundModels ??
+          state.value.reportSummary?.models ??
+          [],
       );
       agents = agentService;
       await agentService.initialize();

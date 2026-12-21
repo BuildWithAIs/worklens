@@ -8,6 +8,11 @@ import {
 // known application-owned text and leave conversation/tool content untouched.
 const messages = [
   [
+    "无法读取个性化设置。",
+    "Couldn’t load personalization settings.",
+    "settings.personal.loadError",
+  ],
+  [
     "Jev 暂时繁忙，请稍后重试。",
     "Jev is busy. Try again later.",
     "connectors.runtime.jevBusy",

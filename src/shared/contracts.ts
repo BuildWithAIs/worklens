@@ -121,7 +121,35 @@ export type BackgroundEffectName =
   | "silk"
   | "caustics"
   | "nebula";
+export interface PersonalMemory {
+  id: string;
+  text: string;
+  sources: string[];
+  origin: "manual" | "automatic" | "review";
+  updated: number;
+  scope: "global";
+}
+export type MemorySuggestion = PersonalMemory & { replaces?: string[] };
+export interface Personalization {
+  revision: number;
+  name: string;
+  soul: string;
+  use: boolean;
+  automatic: boolean;
+  entries: PersonalMemory[];
+  lastRun?: number;
+  failed?: boolean;
+  tokens?: number;
+}
+export type MemoryChange =
+  | { action: "profile"; name: string; soul: string }
+  | { action: "use" | "automatic"; enabled: boolean }
+  | { action: "put"; id?: string; text: string }
+  | { action: "delete"; id: string }
+  | { action: "clear" }
+  | { action: "accept"; ids: string[] };
 export interface Settings {
+  backgroundModels?: ReportSummaryModel[];
   version: 1;
   theme: "light" | "dark" | "system";
   backgroundEffect?: "none" | BackgroundEffectName;
@@ -251,6 +279,7 @@ export interface ConversationSearchResult {
   messageId?: string;
 }
 export interface ConversationView extends Conversation {
+  withoutMemory?: boolean;
   branchId?: string;
   messages: MessageView[];
   usage?: UsageSnapshot;
@@ -542,6 +571,15 @@ export interface Requests {
   cancelSearch: { input: { warmUp: boolean }; output: void };
   delete: { input: { id: string }; output: void };
   overview: { input: OverviewRequest; output: Overview };
+  personal: { input: undefined; output: Personalization };
+  changeMemory: {
+    input: { revision: number; change: MemoryChange };
+    output: Personalization;
+  };
+  organizeMemory: {
+    input: { days: number; revision: number; merge?: boolean };
+    output: { items: MemorySuggestion[]; sampled: number; tokens: number };
+  };
   /** Reads the saved summary for a range; never calls a model. */
   reportSummary: { input: ReportSummaryRequest; output: ReportSummaryState };
   generateReportSummary: {
@@ -551,6 +589,7 @@ export interface Requests {
   send: {
     input: {
       conversationId?: string;
+      withoutMemory?: boolean;
       requestId: string;
       text: string;
       images?: ChatImage[];

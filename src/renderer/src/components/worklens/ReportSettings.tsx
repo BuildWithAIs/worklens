@@ -1,5 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  ChevronDown,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -13,6 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Hint } from "@/components/ui/tooltip";
 import { useAppTranslation } from "@/i18n";
+import "./background-models.css";
 import { ModelMenu } from "./ModelMenu";
 import { ProviderIcon } from "./ProviderIcon";
 import { settingsFailure } from "./settings-notification";
@@ -23,7 +30,8 @@ import type {
   Thinking,
 } from "../../../../shared/contracts";
 
-const MAX_MODELS = 5;
+// One model runs; the second is a fallback, tried only if the first fails.
+const MAX_MODELS = 2;
 const keyOf = (model: ReportSummaryModel) =>
   `${model.provider}\u0000${model.model}`;
 
@@ -42,12 +50,14 @@ export function initialSummaryModels(
 }
 
 /** Whether to summarize with AI, and the models to use, in order. */
-export function ReportSettings({
+export function BackgroundModels({
+  modelsOnly = false,
   settings,
   providers,
   save,
   onManageModels,
 }: {
+  modelsOnly?: boolean;
   settings: Settings;
   providers: ProviderInfo[];
   save: (patch: Partial<Settings>) => Promise<void>;
@@ -55,8 +65,11 @@ export function ReportSettings({
 }) {
   const { t, language } = useAppTranslation();
   const saved = useMemo(
-    () => settings.reportSummary ?? { enabled: false, models: [] },
-    [settings.reportSummary],
+    () => ({
+      enabled: settings.reportSummary?.enabled ?? false,
+      models: settings.backgroundModels ?? settings.reportSummary?.models ?? [],
+    }),
+    [settings.reportSummary, settings.backgroundModels],
   );
   const [value, setValue] = useState(saved);
   const [pending, setPending] = useState(false);
@@ -70,7 +83,11 @@ export function ReportSettings({
     setPending(true);
     setValue(next);
     try {
-      await save({ reportSummary: next });
+      await save(
+        modelsOnly
+          ? { backgroundModels: next.models }
+          : { reportSummary: next, backgroundModels: next.models },
+      );
     } catch (error) {
       setValue(saved);
       toast.add(
@@ -103,33 +120,38 @@ export function ReportSettings({
 
   return (
     <div className="report-settings">
-      <div className="report-settings-row">
-        <span className="report-settings-copy">
-          <FieldLabel htmlFor="report-summary-enabled" className="font-normal">
-            {t("settings.report.enable")}
-          </FieldLabel>
-          <span id="report-summary-hint">
-            {t("settings.report.enableHint")}
+      {!modelsOnly && (
+        <div className="report-settings-row">
+          <span className="report-settings-copy">
+            <FieldLabel
+              htmlFor="report-summary-enabled"
+              className="font-normal"
+            >
+              {t("settings.report.enable")}
+            </FieldLabel>
+            <span id="report-summary-hint">
+              {t("settings.report.enableHint")}
+            </span>
           </span>
-        </span>
-        <Switch
-          id="report-summary-enabled"
-          aria-describedby="report-summary-hint"
-          aria-busy={pending}
-          checked={value.enabled}
-          disabled={pending}
-          onCheckedChange={(enabled) =>
-            void change({
-              enabled,
-              models:
-                enabled && !value.models.length
-                  ? initialSummaryModels(settings, providers)
-                  : value.models,
-            })
-          }
-        />
-      </div>
-      {value.enabled && (
+          <Switch
+            id="report-summary-enabled"
+            aria-describedby="report-summary-hint"
+            aria-busy={pending}
+            checked={value.enabled}
+            disabled={pending}
+            onCheckedChange={(enabled) =>
+              void change({
+                enabled,
+                models:
+                  enabled && !value.models.length
+                    ? initialSummaryModels(settings, providers)
+                    : value.models,
+              })
+            }
+          />
+        </div>
+      )}
+      {(modelsOnly || value.enabled) && (
         <div className="report-settings-models">
           <div className="report-settings-copy report-settings-heading">
             <div>{t("settings.report.models")}</div>
@@ -137,55 +159,81 @@ export function ReportSettings({
           </div>
           <ol>
             {value.models.map((model, index) => (
-              <li key={keyOf(model)}>
-                <span className="report-settings-index">{index + 1}</span>
-                <SummaryModel
-                  model={model}
-                  providers={providers}
-                  disabled={pending}
-                  onThinking={(thinking) => setThinking(index, thinking)}
-                />
-                <span className="report-settings-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={pending || index === 0}
-                    aria-label={t("settings.report.moveUp", {
-                      model: model.model,
-                    })}
-                    onClick={() => move(index, -1)}
-                  >
-                    <ArrowUp />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={pending || index === value.models.length - 1}
-                    aria-label={t("settings.report.moveDown", {
-                      model: model.model,
-                    })}
-                    onClick={() => move(index, 1)}
-                  >
-                    <ArrowDown />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
+              <Fragment key={keyOf(model)}>
+                {/* Side by side, order is a choice between two slots, so one
+                    swap replaces moving up and down. */}
+                {index === 1 && (
+                  <li className="report-settings-swap">
+                    <Hint content={t("settings.report.swap")}>
+                      <Button
+                        variant="outline"
+                        size="icon-xs"
+                        disabled={pending}
+                        aria-label={t("settings.report.swap")}
+                        onClick={() => move(0, 1)}
+                      >
+                        <ArrowLeftRight />
+                      </Button>
+                    </Hint>
+                  </li>
+                )}
+                <li>
+                  <span className="report-settings-index">{index + 1}</span>
+                  <SummaryModel
+                    model={model}
+                    providers={providers}
                     disabled={pending}
-                    aria-label={t("settings.report.remove", {
-                      model: model.model,
-                    })}
-                    onClick={() =>
-                      void change({
-                        ...value,
-                        models: value.models.filter((_, i) => i !== index),
-                      })
-                    }
-                  >
-                    <X />
-                  </Button>
-                </span>
-              </li>
+                    onThinking={(thinking) => setThinking(index, thinking)}
+                  />
+                  <span className="report-settings-role">
+                    {index
+                      ? t("settings.report.fallback")
+                      : t("settings.report.primary")}
+                  </span>
+                  <span className="report-settings-actions">
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="report-settings-move"
+                      disabled={pending || index === 0}
+                      aria-label={t("settings.report.moveUp", {
+                        model: model.model,
+                      })}
+                      onClick={() => move(index, -1)}
+                    >
+                      <ArrowUp />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="report-settings-move"
+                      disabled={pending || index === value.models.length - 1}
+                      aria-label={t("settings.report.moveDown", {
+                        model: model.model,
+                      })}
+                      onClick={() => move(index, 1)}
+                    >
+                      <ArrowDown />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={pending}
+                      aria-label={t("settings.report.remove", {
+                        model: model.model,
+                      })}
+                      onClick={() =>
+                        void change({
+                          ...value,
+                          models: value.models.filter((_, i) => i !== index),
+                        })
+                      }
+                    >
+                      <X />
+                    </Button>
+                  </span>
+                </li>
+              </Fragment>
             ))}
           </ol>
           {value.models.length < MAX_MODELS && (

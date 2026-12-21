@@ -54,7 +54,62 @@ export const selection = z
     ]),
   })
   .strict();
+const backgroundModels = z
+  .array(
+    z
+      .object({
+        provider: z.string().min(1).max(200),
+        model: z.string().min(1).max(300),
+        thinking: selection.shape.thinking.optional(),
+      })
+      .strict(),
+  )
+  .max(5);
+const revision = z.number().int().nonnegative();
 export const schemas = {
+  personal: z.undefined(),
+  organizeMemory: z
+    .object({
+      days: z.number().int().min(0).max(3660),
+      merge: z.boolean().optional(),
+      revision,
+    })
+    .strict(),
+  changeMemory: z
+    .object({
+      revision,
+      change: z.union([
+        z
+          .object({
+            action: z.literal("profile"),
+            name: z.string().trim().max(80),
+            soul: z.string().trim().max(3000),
+          })
+          .strict(),
+        z
+          .object({
+            action: z.enum(["use", "automatic"]),
+            enabled: z.boolean(),
+          })
+          .strict(),
+        z
+          .object({
+            action: z.literal("put"),
+            id: id.optional(),
+            text: z.string().trim().min(1).max(400),
+          })
+          .strict(),
+        z.object({ action: z.literal("delete"), id }).strict(),
+        z.object({ action: z.literal("clear") }).strict(),
+        z
+          .object({
+            action: z.literal("accept"),
+            ids: z.array(id).min(1).max(12),
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
   mcpSave: z.object({ config: z.string().max(256000) }).strict(),
   mcpTest: z
     .object({ name: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/) })
@@ -167,20 +222,11 @@ export const schemas = {
         .enum(["violet", "electric", "ice", "sunset", "neon"])
         .optional(),
       riskAccepted: z.boolean().optional(),
+      backgroundModels: backgroundModels.optional(),
       reportSummary: z
         .object({
           enabled: z.boolean(),
-          models: z
-            .array(
-              z
-                .object({
-                  provider: z.string().min(1).max(200),
-                  model: z.string().min(1).max(300),
-                  thinking: selection.shape.thinking.optional(),
-                })
-                .strict(),
-            )
-            .max(5),
+          models: backgroundModels,
         })
         .strict()
         .optional(),
@@ -264,6 +310,7 @@ export const schemas = {
   send: z
     .object({
       conversationId: id.optional(),
+      withoutMemory: z.boolean().optional(),
       requestId: id,
       text: z.string().max(100000),
       images: chatImagesSchema.optional(),

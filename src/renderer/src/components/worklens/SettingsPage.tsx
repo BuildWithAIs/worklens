@@ -1,3 +1,6 @@
+import { BackgroundModels } from "./ReportSettings";
+import { PersonalizationSettings } from "./PersonalizationSettings";
+import { UserRound } from "lucide-react";
 import { settingsFailure } from "./settings-notification";
 import { DisconnectConfirmation } from "./DisconnectConfirmation";
 import { toast } from "@/components/ui/toast";
@@ -65,6 +68,7 @@ import type {
 import "./settings.css";
 
 export type SettingsSection =
+  | "personal"
   | "general"
   | "providers"
   | "models"
@@ -263,6 +267,11 @@ export function SettingsPage({
       : t("settings.notConnected"));
   const nav = [
     { id: "general" as const, label: t("settings.general"), icon: Settings2 },
+    {
+      id: "personal" as const,
+      label: t("settings.personal.title"),
+      icon: UserRound,
+    },
     { id: "connections" as const, label: t("settings.connectors"), icon: Plug },
     { id: "providers" as const, label: t("settings.providers"), icon: Globe },
     { id: "models" as const, label: t("settings.models"), icon: Box },
@@ -428,8 +437,31 @@ export function SettingsPage({
                 )}
               </>
             )}
+            {section === "personal" && (
+              <PersonalizationSettings
+                conversations={data.conversations}
+                settings={data.settings}
+                providers={data.providers}
+                models={() => setSection("models")}
+              />
+            )}
             {section === "models" && (
               <>
+                <div className="mb-6">
+                  <BackgroundModels
+                    modelsOnly
+                    settings={data.settings}
+                    providers={data.providers}
+                    save={save}
+                    onManageModels={() =>
+                      document
+                        .querySelector<HTMLInputElement>(
+                          ".settings-toolbar input",
+                        )
+                        ?.focus()
+                    }
+                  />
+                </div>
                 <div className="settings-toolbar">
                   <SearchInput
                     aria-label={t("settings.searchModels")}

@@ -598,10 +598,44 @@ export function App() {
       const visit = navigation.current;
       setNotice(undefined);
       try {
+        const command = nextText.trim();
+        const remember = command.match(
+          /^(?:\/remember(?:\s+|$)|记住[，,:：]\s*)([\s\S]*)$/i,
+        );
+        if (remember) {
+          const text = remember[1].trim();
+          if (!text || text.length > 400 || images.length)
+            throw Error(t("settings.personal.invalid"));
+          if (currentView?.withoutMemory)
+            throw Error(t("settings.personal.temporary"));
+          const profile = await api.invoke("personal", undefined);
+          await api.invoke("changeMemory", {
+            revision: profile.revision,
+            change: { action: "put", text },
+          });
+          if (visit === navigation.current) {
+            setText("");
+            notifySuccess(t("settings.personal.saved"));
+          }
+          return;
+        }
+        if (/^\/(memory|forget)(?:\s|$)/i.test(command)) {
+          if (!images.length && /^\/(memory|forget)$/i.test(command))
+            setText("");
+          setSettingsSection("personal");
+          setPage("settings");
+          return;
+        }
+        const withoutMemory = /^\/temporary(?:\s|$)/i.test(command);
+        if (withoutMemory && (current || !/^\/temporary\s+\S/i.test(command)))
+          throw Error(t("settings.personal.newOnly"));
         const view = await api.invoke("send", {
+          withoutMemory: withoutMemory || undefined,
           conversationId: current,
           requestId: crypto.randomUUID(),
-          text: nextText,
+          text: withoutMemory
+            ? command.replace(/^\/temporary\s+/i, "")
+            : nextText,
           images,
           selection,
         });
@@ -617,7 +651,15 @@ export function App() {
           );
         }
       } catch (error) {
-        notifyError(String(error));
+        notifyError(
+          String(error).includes("MEMORY_SENSITIVE")
+            ? t("settings.personal.sensitive")
+            : String(error).includes("MEMORY_DUPLICATE")
+              ? t("settings.personal.duplicate")
+              : String(error).includes("MEMORY_FULL")
+                ? t("settings.personal.full")
+                : String(error),
+        );
         throw error;
       } finally {
         submissionLocks.current.delete(submissionKey);
@@ -901,6 +943,11 @@ export function App() {
             </div>
             {currentView && !loadingHistory && (
               <div className="chat-header-actions">
+                {currentView.withoutMemory && (
+                  <span className="text-xs text-muted-foreground">
+                    {t("settings.personal.temporary")}
+                  </span>
+                )}
                 <UsagePopover
                   global={data.globalUsage}
                   usage={currentView?.usage}

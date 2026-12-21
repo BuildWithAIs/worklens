@@ -127,6 +127,8 @@ export function requestHandlers(context: RequestContext): RequestHandlers {
       state.update((current) => selectModels(current, input)),
     settings: async (input) => {
       const value = await state.update(input);
+      if (input.backgroundModels || input.reportSummary)
+        await agents.memory.checkModels();
       nativeTheme.themeSource = state.value.theme;
       if (input.proxy) await proxy.apply(state.value.proxy);
       return value;
@@ -192,11 +194,19 @@ export function requestHandlers(context: RequestContext): RequestHandlers {
     cancelSearch: (input) => agents.cancelSearch(input.warmUp),
     delete: (input) => agents.delete(input.id),
     overview: (input) => agents.overview(input),
+    personal: () => agents.memory.read(),
+    changeMemory: ({ revision, change }) =>
+      agents.memory.change(revision, change),
+    organizeMemory: ({ days, revision, merge }) =>
+      agents.memory.organize(days, revision, false, merge),
     reportSummary: (input) => agents.reportSummary(input),
     generateReportSummary: (input) => {
       const settings = state.value.reportSummary;
       if (!settings?.enabled) throw new Error("REPORT_SUMMARY_DISABLED");
-      return agents.generateReportSummary(input, settings.models);
+      return agents.generateReportSummary(
+        input,
+        state.value.backgroundModels ?? settings.models,
+      );
     },
     send: (input) => agents.send(input),
     editMessage: (input) => agents.editMessage(input),
