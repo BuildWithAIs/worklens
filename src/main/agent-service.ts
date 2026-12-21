@@ -47,6 +47,7 @@ import {
   readToolTokens,
   getCacheSavings,
 } from "./usage";
+import { PersonalMemoryService } from "./personal-memory";
 import { resources, toolNames } from "./resources";
 import { observeToolWait } from "./tool-wait";
 import { worklensTools } from "./tools";
@@ -252,13 +253,30 @@ export class AgentService {
     private jevConsent?: JevConsent,
     private mcp?: McpService,
     private codemodeEnabled: () => boolean = () => true,
-  ) {}
+    backgroundModels: () => ReportSummaryModel[] = () => [],
+  ) {
+    this.memory = new PersonalMemoryService(
+      paths.userData,
+      modelRuntime,
+      backgroundModels,
+      redact,
+      async () =>
+        (await this.overviewIndex.read(this.paths, this.lookupModel)).digests,
+      () =>
+        this.stopping ||
+        Array.from(this.sessions.values()).some((s) => s.active),
+    );
+  }
+  readonly memory: PersonalMemoryService;
   async initialize() {
     await Promise.all([
       mkdir(this.paths.runtime, { recursive: true }),
       mkdir(this.paths.sessions, { recursive: true }),
       mkdir(join(this.paths.userData, "runs"), { recursive: true }),
     ]);
+    await this.memory
+      .initialize()
+      .catch(() => this.diagnostics.push("无法读取个性化设置。"));
     await this.usage.rebuild(() =>
       readRetainedUsage(this.paths, this.lookupModel, (message) =>
         this.diagnostics.push(message),
@@ -504,6 +522,7 @@ export class AgentService {
       ...redactStrings(
         {
           ...this.summary(id, runtime),
+          withoutMemory: this.memory.isExcluded(id) || undefined,
           branchId: runtime.manager.getLeafId() ?? undefined,
           usage: runtime.usage,
           jevConsent: this.jevConsent?.view(id),
@@ -1094,6 +1113,8 @@ export class AgentService {
         {
           mcp: this.mcp,
           codemode: this.codemodeEnabled(),
+          personalization: (prompt) =>
+            this.memory.context(prompt, runtime.manager.getSessionId()),
           redact: this.redact,
         },
       );
@@ -1589,6 +1610,8 @@ export class AgentService {
         }
         if (runtime.active) throw new Error("当前会话正在运行，请先停止");
         const id = runtime.manager.getSessionId();
+        if (input.withoutMemory && !input.conversationId)
+          await this.memory.exclude(id);
         this.preparingSubmissions.set(id, { runtime, task });
         let submission: Awaited<ReturnType<AgentService["prepareSubmission"]>>;
         try {
@@ -1727,6 +1750,7 @@ export class AgentService {
               session.setAutoRetryEnabled(autoRetryEnabled);
             if (active.cancelled) runtime.phase = "cancelled";
             runtime.updated = new Date().toISOString();
+            if (runtime.phase === "completed") this.memory.schedule();
             let terminalPersisted = false;
             try {
               this.refreshUsage(runtime);
@@ -1941,6 +1965,7 @@ export class AgentService {
   }
   async shutdown() {
     this.stopping = true;
+    this.memory.stop();
     this.cancelSearch(true);
     this.searchCache.clear();
     searchParser.close();

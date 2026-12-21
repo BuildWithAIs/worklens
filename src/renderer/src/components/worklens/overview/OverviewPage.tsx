@@ -813,7 +813,9 @@ function SummaryCard({
 }) {
   const { t } = useAppTranslation();
   const result = view.state?.summary;
-  const hasModels = !!settings.reportSummary?.models.length;
+  const hasModels = !!(
+    settings.backgroundModels ?? settings.reportSummary?.models
+  )?.length;
   const summaryModel = result
     ? modelName(result.model.provider, result.model.model)
     : "";

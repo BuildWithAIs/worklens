@@ -1,0 +1,364 @@
+.personal-settings {
+  container-type: inline-size;
+  font-size: 14px;
+}
+.personal-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* Soul and Memory cards: a title, what it is, its status, and where it
+   leads. Contents open in a dialog, so long or private text stays off the
+   page. */
+.personal-card {
+  --tone: #d48055;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 168px;
+  padding: 20px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(
+    125deg,
+    var(--surface) 32%,
+    color-mix(in srgb, var(--tone) 11%, var(--surface))
+  );
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.personal-card[data-tone="memory"] {
+  --tone: #8671df;
+}
+.personal-card:hover {
+  border-color: color-mix(in srgb, var(--tone) 55%, var(--border));
+}
+.personal-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.personal-card .personal-pattern {
+  position: absolute;
+  right: -38px;
+  top: -48px;
+  width: 184px;
+  height: 154px;
+  color: var(--tone);
+  opacity: 0.28;
+  transition: opacity 0.2s ease;
+}
+.personal-card:hover .personal-pattern {
+  opacity: 0.4;
+}
+.personal-card strong,
+.personal-card small {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.personal-card strong {
+  font-size: 18px;
+  font-weight: 550;
+}
+.personal-card strong svg {
+  width: 20px;
+  height: 20px;
+  color: var(--tone);
+}
+.personal-card small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.personal-card-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  min-width: 0;
+}
+.personal-card-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personal-card-foot > span[data-empty] {
+  color: var(--faint);
+}
+/* Looks like a button; the whole card is the control. */
+.personal-card-action {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.personal-card:hover .personal-card-action {
+  border-color: color-mix(in srgb, var(--tone) 55%, var(--border));
+  color: color-mix(in srgb, var(--tone) 75%, var(--text));
+}
+@media (prefers-reduced-motion: reduce) {
+  .personal-card,
+  .personal-card .personal-pattern,
+  .personal-card-action {
+    transition: none;
+  }
+}
+
+/* Chat commands: the command reads like what you type in the composer. */
+.personal-commands .settings-entry-title {
+  gap: 6px;
+}
+.personal-commands code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--hover);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.personal-arg {
+  color: var(--faint);
+  font-weight: 400;
+  font-size: 13px;
+}
+.personal-arg::before {
+  content: "‹";
+}
+.personal-arg::after {
+  content: "›";
+}
+
+.personal-settings [role="alert"],
+.personal-dialog [role="alert"] {
+  margin-top: 12px;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+/* Dialogs */
+.personal-dialog {
+  max-height: 85dvh;
+  overflow: auto;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.personal-dialog p,
+.personal-dialog small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.personal-field {
+  display: block;
+  font-weight: 500;
+}
+.personal-field :is(textarea, input[type="text"], input:not([type])) {
+  margin-top: 6px;
+  font-weight: 400;
+}
+.personal-dialog textarea {
+  min-height: 130px;
+}
+.personal-dialog .personal-count {
+  display: block;
+  margin-top: 4px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.personal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.personal-memory-list .personal-row:last-child {
+  border-bottom: 0;
+}
+/* Review: one suggestion per row, with its source on one line. */
+.personal-suggestions {
+  display: grid;
+}
+.personal-suggestion {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.personal-suggestion:last-child {
+  border-bottom: 0;
+}
+.personal-suggestion > [data-slot="checkbox"] {
+  margin-top: 3px;
+}
+.personal-suggestion > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  line-height: 1.55;
+}
+.personal-dialog .personal-source {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personal-replaced {
+  display: grid;
+  gap: 2px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.personal-replaced s {
+  text-decoration-color: color-mix(in srgb, var(--faint) 60%, transparent);
+}
+.personal-quote {
+  padding: 10px 12px;
+  border-left: 2px solid var(--border);
+  border-radius: 2px;
+  background: var(--hover);
+  overflow-wrap: anywhere;
+}
+.personal-memory-empty {
+  padding: 20px 0;
+  text-align: center;
+}
+
+/* Organize dialog: choices as segmented controls, then where the data goes. */
+.personal-options {
+  display: grid;
+  gap: 10px;
+}
+.personal-segments {
+  display: flex;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.personal-segment {
+  padding: 5px 12px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.personal-segment:hover:not([data-disabled]) {
+  color: var(--text);
+}
+.personal-segment[data-checked] {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px #0000001a,
+    0 0 0 1px var(--border);
+}
+.personal-segment:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.personal-segment[data-disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
+.personal-models {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.personal-models-label {
+  flex-shrink: 0;
+  padding-top: 1px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.personal-models ul {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.personal-models li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.personal-models li > [data-slot="provider-icon"] {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+.personal-models-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+.personal-dialog .personal-privacy {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+@container (max-width: 540px) {
+  .personal-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* While a step (edit, delete, organize) is open over the memory list, the
+   list recedes so it reads as behind, not beside, the step. */
+.personal-dialog {
+  transition:
+    scale 0.15s ease,
+    filter 0.15s ease;
+}
+.personal-dialog[data-nested-dialog-open] {
+  scale: 0.96;
+  filter: brightness(0.94);
+}
+:root[data-theme="dark"] .personal-dialog[data-nested-dialog-open] {
+  filter: brightness(0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+  .personal-dialog {
+    transition: none;
+  }
+}

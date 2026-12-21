@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { useAppTranslation } from "@/i18n";
-import { initialSummaryModels, ReportSettings } from "../ReportSettings";
+import { initialSummaryModels, BackgroundModels } from "../ReportSettings";
 import { settingsFailure } from "../settings-notification";
 import type { ProviderInfo, Settings } from "../../../../../shared/contracts";
 
@@ -56,7 +56,9 @@ export function ReportSetupDialog({
       await save({
         reportSummary: {
           enabled: true,
-          models: initialSummaryModels(settings, providers),
+          models:
+            settings.backgroundModels ??
+            initialSummaryModels(settings, providers),
         },
       });
     } catch (error) {
@@ -93,7 +95,7 @@ export function ReportSetupDialog({
         </DialogHeader>
         {!asking && (
           <div className="overview-setup-body">
-            <ReportSettings
+            <BackgroundModels
               settings={settings}
               providers={providers}
               save={save}

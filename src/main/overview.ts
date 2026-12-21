@@ -45,7 +45,7 @@ export interface SessionDigest {
     model?: string;
   }[];
   /** The person's own messages, shortened; summaries read only these. */
-  prompts: { at: number; text: string }[];
+  prompts: { at: number; text: string; inactive?: boolean }[];
   /** Tool calls, including those Code Mode makes; not Code Mode itself. */
   tools: {
     at: number;
@@ -219,12 +219,17 @@ export function digestSession(
   }
   tools.push(...nested.values());
   tools.sort((x, y) => x.at - y.at);
+  const activeIds = new Set(manager.getBranch().map((e) => e.id));
   const prompts: SessionDigest["prompts"] = [];
   for (const entry of entries) {
     const text = userText(entry);
     const at = time(entry);
     if (text && Number.isFinite(at))
-      prompts.push({ at, text: text.slice(0, PROMPT_LIMIT) });
+      prompts.push({
+        at,
+        ...(!activeIds.has(entry.id) ? { inactive: true } : {}),
+        text: text.slice(0, PROMPT_LIMIT),
+      });
   }
   const prompt = prompts[0]?.text ?? "";
   const name = manager.getSessionName();

@@ -1,0 +1,227 @@
+.report-settings {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.report-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+.report-settings-copy {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.report-settings-copy > span {
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.report-settings-models {
+  padding: 12px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+/* Same shape as the switch's label and hint above it. */
+.report-settings-heading {
+  padding: 0 6px 6px;
+  font-size: 14px;
+}
+.report-settings-models ol {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.report-settings-models li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+}
+.report-settings-models li:is(:hover, :focus-within) {
+  background: var(--navigation-hover);
+}
+.report-settings-model {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.report-settings-model > [data-slot="provider-icon"] {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.report-settings-provider {
+  flex: 0 10 auto;
+  color: var(--faint);
+  font-size: 12px;
+}
+.report-settings-model .report-settings-thinking {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted);
+}
+.report-settings-index {
+  width: 18px;
+  flex-shrink: 0;
+  color: var(--faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.report-settings-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.report-settings-models li:is(:hover, :focus-within) .report-settings-actions {
+  opacity: 1;
+}
+/* The add button reads as the list's next row: its plus sits in the provider
+   icon's column and its label starts where the model names do. The padding
+   is the rows' 26px up to the model, plus the model's 6px, less the
+   button's own 10px padding and 1px border. */
+.report-settings-add {
+  padding-left: 21px;
+  color: var(--muted);
+}
+.report-settings-add .chat-model-trigger {
+  gap: 6px;
+  font-size: 13px;
+}
+/* With no models there are no names to line up with; start at the rows' edge. */
+.report-settings-models ol:empty + .report-settings-add {
+  padding-left: 0;
+}
+
+.report-settings-models:first-child {
+  border-top: 0;
+}
+
+/* Only side by side (below) do slots carry a role and a swap button. */
+.report-settings-role,
+.report-settings-swap {
+  display: none;
+}
+
+/* Wide layouts (the Models page): the primary model and its fallback sit
+   side by side as two slots, so the block stays one row tall instead of
+   stretching a name and its thinking level across the whole page. Each
+   slot puts the name on its own line, with the provider and thinking level
+   under it. Order is swapped with one button between the slots. */
+.report-settings {
+  container-type: inline-size;
+}
+@container (min-width: 640px) {
+  .report-settings-models {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+  }
+  .report-settings-models:has(.report-settings-swap) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .report-settings-heading {
+    grid-column: 1 / -1;
+    padding: 0 2px 4px;
+  }
+  .report-settings-models ol {
+    display: contents;
+  }
+  .report-settings-models li {
+    align-items: center;
+    padding: 6px 8px 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .report-settings-index,
+  .report-settings-move {
+    display: none;
+  }
+  .report-settings-role {
+    display: block;
+    flex-shrink: 0;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--hover);
+    color: var(--faint);
+    font-size: 11.5px;
+    line-height: 20px;
+  }
+  .report-settings-models li.report-settings-swap {
+    display: flex;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .report-settings-swap [data-slot="button"] {
+    border-radius: 999px;
+    color: var(--faint);
+  }
+  .report-settings-swap [data-slot="button"]:hover {
+    color: var(--text);
+  }
+  .report-settings-model {
+    display: grid;
+    grid-template-columns: 16px minmax(0, max-content) minmax(0, 1fr);
+    grid-template-areas:
+      "icon name name"
+      ". provider thinking";
+    align-items: center;
+    gap: 0 8px;
+    height: auto;
+    padding: 0 4px 0 0;
+  }
+  .report-settings-model > [data-slot="provider-icon"] {
+    grid-area: icon;
+  }
+  .report-settings-model > .truncate:not(.report-settings-provider) {
+    grid-area: name;
+    font-weight: 500;
+  }
+  .report-settings-provider {
+    grid-area: provider;
+    line-height: 24px;
+  }
+  .report-settings-model .report-settings-thinking {
+    grid-area: thinking;
+    justify-self: start;
+    margin-left: -6px;
+    font-size: 12px;
+  }
+  .report-settings-add,
+  .report-settings-models ol:empty + .report-settings-add {
+    display: flex;
+    padding: 0;
+  }
+  .report-settings-add > div {
+    flex: 1;
+  }
+  .report-settings-add .chat-model-trigger {
+    flex: 1;
+    max-width: none;
+    height: 100%;
+    min-height: 54px;
+    justify-content: flex-start;
+    padding-inline: 14px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    background: transparent;
+  }
+  .report-settings-add .chat-model-trigger:hover {
+    border-color: color-mix(in srgb, var(--text) 25%, transparent);
+  }
+}
