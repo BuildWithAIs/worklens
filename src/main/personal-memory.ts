@@ -33,8 +33,15 @@ const hash = (s: string) =>
   createHash("sha256")
     .update(s.toLowerCase().replace(/[\s\p{P}]/gu, ""))
     .digest("hex");
+// Chat excerpts are filtered broadly: a message that only mentions a
+// password or token is still left out of what a background model reads.
 const sensitive =
   /(?:password|passphrase|secret|api[ _-]?key|authorization|bearer|token|密码|密钥|令牌|身份证|银行卡|private key|\[redacted\]|sk-[\w-]+|gh[pousr]_\w+|AKIA[A-Z0-9]{16}|https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]+|\d{9,})/i;
+// What a person types themselves (name, Soul, a memory) is refused only when
+// it holds an actual credential or identifying number, not a mere mention of
+// one, so "use fewer tokens" stays a valid preference.
+const secret =
+  /(?:\[redacted\]|sk-[\w-]{16,}|gh[pousr]_\w{20,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bbearer\s+[\w.~+/=-]{16,}|(?:password|passphrase|passwd|密码|口令)\s*(?:is|=|:|：|是)\s*\S+|(?:api[ _-]?key|secret|token|密钥|令牌)\s*(?:is|=|:|：|是)\s*[\w.~+/=-]{8,}|\b\d{11,}\b)/i;
 const project =
   /(?:项目|仓库|代码库|project|repo\b|repository|\/Users\/|[a-z]:\\|\.git\b|\bPR\b)/i;
 const stored = z.object({
@@ -57,6 +64,17 @@ const stored = z.object({
   cursor: z.number(),
   excluded: z.array(z.string()),
   approved: z.string().optional(),
+  // Automatic preferences seen in one chat so far. They are saved once a
+  // later batch finds them in another chat.
+  candidates: z
+    .array(
+      z.object({
+        text: z.string(),
+        sources: z.array(z.string()),
+        at: z.number(),
+      }),
+    )
+    .default([]),
   lastRun: z.number().optional(),
   failed: z.boolean().optional(),
   tokens: z.number().optional(),
@@ -80,6 +98,7 @@ export class PersonalMemoryService {
   private running = false;
   private timer?: NodeJS.Timeout;
   private stopped = false;
+  private current?: { abort: AbortController; automatic: boolean };
   private excluded = new Set<string>();
   isExcluded(id: string) {
     return this.excluded.has(id);
@@ -114,12 +133,13 @@ export class PersonalMemoryService {
           forgotten: [],
           cursor: 0,
           excluded: [],
+          candidates: [],
         };
       },
     ));
   }
   private view(s: State): Personalization {
-    const { forgotten, cursor, excluded, approved, ...data } = s;
+    const { forgotten, cursor, excluded, approved, candidates, ...data } = s;
     return {
       ...data,
       automatic: s.automatic && approved === JSON.stringify(this.models()),
@@ -142,7 +162,7 @@ export class PersonalMemoryService {
     });
   }
   private check(text: string) {
-    if (sensitive.test(text) || this.redact(text) !== text)
+    if (secret.test(text) || this.redact(text) !== text)
       throw Error("MEMORY_SENSITIVE");
   }
   change(revision: number, c: MemoryChange) {
@@ -162,6 +182,7 @@ export class PersonalMemoryService {
           s.automatic = c.enabled;
           s.approved = JSON.stringify(this.models());
           s.cursor = Date.now();
+          s.candidates = [];
           s.failed = false;
           break;
         case "put": {
@@ -195,6 +216,11 @@ export class PersonalMemoryService {
           );
           s.forgotten.push(...removed.map((e) => hash(e.text)));
           s.entries = s.entries.filter((e) => !removed.includes(e));
+          if (c.action === "clear") {
+            // Start over: no evidence from before clearing counts later.
+            s.candidates = [];
+            s.cursor = Date.now();
+          }
           break;
         }
         case "accept": {
@@ -261,6 +287,11 @@ export class PersonalMemoryService {
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    this.current?.abort.abort();
+  }
+  /** Stops a manual organization, including any fallback it has yet to try. */
+  cancel() {
+    if (this.current && !this.current.automatic) this.current.abort.abort();
   }
   schedule(delay = 60000) {
     if (this.stopped) return;
@@ -285,6 +316,8 @@ export class PersonalMemoryService {
   ) {
     if (this.running) throw Error("MEMORY_BUSY");
     this.running = true;
+    const abort = new AbortController();
+    this.current = { abort, automatic };
     try {
       const s = await this.load(),
         models = this.models(),
@@ -334,7 +367,10 @@ export class PersonalMemoryService {
       if (!(await valid())) throw Error("MEMORY_CHANGED");
       let items: MemorySuggestion[] | undefined,
         tokens = 0;
+      const recent = s.candidates.filter((c) => now - c.at < 30 * day);
+      let pool = recent;
       for (const choice of models) {
+        if (abort.signal.aborted) break;
         if (!(await valid())) throw Error("MEMORY_CHANGED");
         const model = this.runtime.getModel(choice.provider, choice.model);
         if (!model) continue;
@@ -358,7 +394,10 @@ export class PersonalMemoryService {
             {
               reasoning,
               maxTokens: reasoning ? 6000 : 1800,
-              signal: AbortSignal.timeout(90000),
+              signal: AbortSignal.any([
+                abort.signal,
+                AbortSignal.timeout(90000),
+              ]),
             },
           );
           tokens += reply.usage.totalTokens || 0;
@@ -374,6 +413,7 @@ export class PersonalMemoryService {
           ]);
           const used = new Set<string>();
           const existing = s.entries.map((e) => e.text);
+          pool = structuredClone(recent);
           items = suggestions
             .parse(JSON.parse(text))
             .flatMap(({ text, refs }): MemorySuggestion[] => {
@@ -399,7 +439,6 @@ export class PersonalMemoryService {
                 : originals;
               if (
                 sources.some((id) => !id) ||
-                (automatic && sources.length < 2) ||
                 seen.has(hash(text)) ||
                 (automatic && existing.some((other) => similar(text, other))) ||
                 sensitive.test(text) ||
@@ -407,6 +446,24 @@ export class PersonalMemoryService {
                 this.redact(text) !== text
               )
                 return [];
+              let support = sources;
+              if (automatic) {
+                // A preference needs two chats. Evidence from earlier batches
+                // counts, so one chat a day is enough over time.
+                const match = pool.find(
+                  // Exact wording only: similar text can mean the opposite
+                  // ("prefers examples" / "prefers no examples").
+                  (c) => hash(c.text) === hash(text),
+                );
+                support = [...new Set([...(match?.sources ?? []), ...sources])];
+                if (support.length < 2) {
+                  if (match)
+                    Object.assign(match, { text, sources: support, at: now });
+                  else pool.push({ text, sources: support, at: now });
+                  return [];
+                }
+                if (match) pool.splice(pool.indexOf(match), 1);
+              }
               seen.add(hash(text));
               existing.push(text);
               if (merge) originals.forEach((id) => used.add(id));
@@ -414,7 +471,7 @@ export class PersonalMemoryService {
                 {
                   id: randomUUID(),
                   text,
-                  sources,
+                  sources: support,
                   ...(merge ? { replaces: originals } : {}),
                   scope: "global",
                   origin: automatic ? "automatic" : "review",
@@ -427,6 +484,7 @@ export class PersonalMemoryService {
           continue;
         }
       }
+      if (abort.signal.aborted) throw Error("MEMORY_CANCELLED");
       if (!(await valid())) throw Error("MEMORY_CHANGED");
       if (automatic)
         await this.update(revision, (state) => {
@@ -435,6 +493,7 @@ export class PersonalMemoryService {
           state.tokens = (state.tokens ?? 0) + tokens;
           if (items) {
             state.cursor = end;
+            state.candidates = pool.slice(-100);
             state.entries.push(...items.slice(0, 200 - state.entries.length));
           }
         });
@@ -443,6 +502,7 @@ export class PersonalMemoryService {
       return { items, sampled, tokens };
     } finally {
       this.running = false;
+      this.current = undefined;
     }
   }
 }

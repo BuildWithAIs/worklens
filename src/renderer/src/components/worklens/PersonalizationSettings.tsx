@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Radio } from "@base-ui/react/radio";
+import { BackgroundModels } from "./ReportSettings";
 import { ProviderIcon } from "./ProviderIcon";
 import {
   Item,
@@ -42,7 +43,7 @@ import type {
 } from "../../../../shared/contracts";
 import "./personalization.css";
 /** The main dialog: Soul, the memory list, or consent for automatic runs. */
-type Panel = "profile" | "list" | "auto";
+type Panel = "profile" | "list" | "auto" | "models";
 /** Steps that open over the memory list, which stays open behind them. */
 type Step = "edit" | "remove" | "clear" | "history" | "review";
 const api = window.worklens;
@@ -142,12 +143,15 @@ export function PersonalizationSettings({
   settings,
   providers,
   models,
+  saveSettings,
   conversations,
 }: {
   conversations: { id: string; title: string }[];
   settings: Settings;
   providers: ProviderInfo[];
+  /** Opens the Models page, to turn on providers. */
   models: () => void;
+  saveSettings: (patch: Partial<Settings>) => Promise<void>;
 }) {
   const { t, language } = useAppTranslation();
   const [s, set] = useState<Personalization>();
@@ -185,6 +189,10 @@ export function PersonalizationSettings({
     fail("");
     setStep(undefined);
     show(next);
+    // Background organization may have added memories since the page loaded,
+    // and changing background models can turn automatic organization off.
+    if (next === "list" || panel === "models")
+      void api.invoke("personal", undefined).then(set, () => {});
   }
   /** Opens a step over the memory list, or returns to the list. */
   function go(next?: Step) {
@@ -197,24 +205,49 @@ export function PersonalizationSettings({
     try {
       await fn();
     } catch (e) {
+      if (String(e).includes("MEMORY_CANCELLED")) return;
       fail(
-        String(e).includes("MEMORY_SENSITIVE")
-          ? t("settings.personal.sensitive")
-          : String(e).includes("MEMORY_DUPLICATE")
-            ? t("settings.personal.duplicate")
-            : String(e).includes("MEMORY_FULL")
-              ? t("settings.personal.full")
-              : t("settings.personal.error"),
+        /MEMORY_(?:CHANGED|STALE)/.test(String(e))
+          ? t("settings.personal.changed")
+          : String(e).includes("MEMORY_SENSITIVE")
+            ? t("settings.personal.sensitive")
+            : String(e).includes("MEMORY_DUPLICATE")
+              ? t("settings.personal.duplicate")
+              : String(e).includes("MEMORY_FULL")
+                ? t("settings.personal.full")
+                : t("settings.personal.error"),
       );
     } finally {
       wait(false);
     }
   }
+  /**
+   * Background work (automatic organization, a temporary chat) also saves, so
+   * the revision this page holds can go stale while a dialog is open. Changes
+   * that stand on their own are retried on the latest revision, keeping the
+   * draft; clearing or accepting suggestions depends on what was shown, so
+   * those ask the person to check again.
+   */
   function save(change: MemoryChange, done: () => void = () => open()) {
     void run(async () => {
-      set(
-        await api.invoke("changeMemory", { revision: state.revision, change }),
-      );
+      let result: Personalization;
+      try {
+        result = await api.invoke("changeMemory", {
+          revision: state.revision,
+          change,
+        });
+      } catch (e) {
+        if (!String(e).includes("MEMORY_CHANGED")) throw e;
+        const fresh = await api.invoke("personal", undefined);
+        set(fresh);
+        if (change.action === "clear" || change.action === "accept")
+          throw Error("MEMORY_STALE");
+        result = await api.invoke("changeMemory", {
+          revision: fresh.revision,
+          change,
+        });
+      }
+      set(result);
       done();
     });
   }
@@ -232,6 +265,10 @@ export function PersonalizationSettings({
       go("review");
     });
   }
+  const organizing = busy && step === "history";
+  function cancelOrganize() {
+    void api.invoke("cancelMemory", undefined).catch(() => {});
+  }
   function profile() {
     setName(state.name);
     setText(state.soul);
@@ -241,6 +278,7 @@ export function PersonalizationSettings({
     profile: t("settings.personal.soul"),
     list: t("settings.personal.memory"),
     auto: t("settings.personal.auto"),
+    models: t("settings.personal.models"),
   };
   const stepTitles = {
     edit: id ? t("thread.edit") : t("settings.personal.add"),
@@ -420,7 +458,11 @@ export function PersonalizationSettings({
             title={t("settings.personal.models")}
             hint={t("settings.personal.modelHint")}
           >
-            <Button variant="ghost" className="max-w-60" onClick={models}>
+            <Button
+              variant="ghost"
+              className="max-w-60"
+              onClick={() => open("models")}
+            >
               <span className="truncate">
                 {choices[0]
                   ? modelName(choices[0])
@@ -465,6 +507,11 @@ export function PersonalizationSettings({
             {panel === "profile" && (
               <DialogDescription>
                 {t("settings.personal.profileHint")}
+              </DialogDescription>
+            )}
+            {panel === "models" && (
+              <DialogDescription>
+                {t("settings.report.modelsHint")}
               </DialogDescription>
             )}
             {panel === "list" && (
@@ -541,6 +588,18 @@ export function PersonalizationSettings({
               ))}
             </div>
           )}
+          {panel === "models" && (
+            <BackgroundModels
+              modelsOnly
+              settings={settings}
+              providers={providers}
+              save={saveSettings}
+              onManageModels={() => {
+                open();
+                models();
+              }}
+            />
+          )}
           {panel === "auto" && (
             <>
               <p>{t("settings.personal.future")}</p>
@@ -581,6 +640,8 @@ export function PersonalizationSettings({
                   {t("settings.personal.add")}
                 </Button>
               </>
+            ) : panel === "models" ? (
+              <Button onClick={() => open()}>{t("common.done")}</Button>
             ) : (
               <Button variant="outline" disabled={busy} onClick={() => open()}>
                 {t("common.cancel")}
@@ -608,7 +669,9 @@ export function PersonalizationSettings({
           <Dialog
             open={panel === "list" && !!step}
             onOpenChange={(v) => {
-              if (!v && !busy) go();
+              if (v) return;
+              if (organizing) cancelOrganize();
+              else if (!busy) go();
             }}
           >
             <DialogContent
@@ -743,7 +806,11 @@ export function PersonalizationSettings({
               )}
               {step && warning}
               <DialogFooter>
-                <Button variant="outline" disabled={busy} onClick={() => go()}>
+                <Button
+                  variant="outline"
+                  disabled={busy && !organizing}
+                  onClick={() => (organizing ? cancelOrganize() : go())}
+                >
                   {step === "review" && !items.length
                     ? t("common.close")
                     : t("common.cancel")}
@@ -776,12 +843,7 @@ export function PersonalizationSettings({
                 )}
                 {step === "history" &&
                   (noModels ? (
-                    <Button
-                      onClick={() => {
-                        open();
-                        models();
-                      }}
-                    >
+                    <Button onClick={() => open("models")}>
                       {t("settings.personal.choose")}
                     </Button>
                   ) : (

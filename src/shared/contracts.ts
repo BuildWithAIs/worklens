@@ -580,6 +580,8 @@ export interface Requests {
     input: { days: number; revision: number; merge?: boolean };
     output: { items: MemorySuggestion[]; sampled: number; tokens: number };
   };
+  /** Stops a manual organization; it then fails with MEMORY_CANCELLED. */
+  cancelMemory: { input: undefined; output: void };
   /** Reads the saved summary for a range; never calls a model. */
   reportSummary: { input: ReportSummaryRequest; output: ReportSummaryState };
   generateReportSummary: {

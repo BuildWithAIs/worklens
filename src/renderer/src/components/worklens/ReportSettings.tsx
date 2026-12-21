@@ -1,11 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowDown,
-  ArrowLeftRight,
-  ArrowUp,
-  ChevronDown,
-  X,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -159,81 +153,55 @@ export function BackgroundModels({
           </div>
           <ol>
             {value.models.map((model, index) => (
-              <Fragment key={keyOf(model)}>
-                {/* Side by side, order is a choice between two slots, so one
-                    swap replaces moving up and down. */}
-                {index === 1 && (
-                  <li className="report-settings-swap">
-                    <Hint content={t("settings.report.swap")}>
-                      <Button
-                        variant="outline"
-                        size="icon-xs"
-                        disabled={pending}
-                        aria-label={t("settings.report.swap")}
-                        onClick={() => move(0, 1)}
-                      >
-                        <ArrowLeftRight />
-                      </Button>
-                    </Hint>
-                  </li>
-                )}
-                <li>
-                  <span className="report-settings-index">{index + 1}</span>
-                  <SummaryModel
-                    model={model}
-                    providers={providers}
+              <li key={keyOf(model)}>
+                <span className="report-settings-index">{index + 1}</span>
+                <SummaryModel
+                  model={model}
+                  providers={providers}
+                  disabled={pending}
+                  onThinking={(thinking) => setThinking(index, thinking)}
+                />
+                <span className="report-settings-actions">
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={pending || index === 0}
+                    aria-label={t("settings.report.moveUp", {
+                      model: model.model,
+                    })}
+                    onClick={() => move(index, -1)}
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={pending || index === value.models.length - 1}
+                    aria-label={t("settings.report.moveDown", {
+                      model: model.model,
+                    })}
+                    onClick={() => move(index, 1)}
+                  >
+                    <ArrowDown />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
                     disabled={pending}
-                    onThinking={(thinking) => setThinking(index, thinking)}
-                  />
-                  <span className="report-settings-role">
-                    {index
-                      ? t("settings.report.fallback")
-                      : t("settings.report.primary")}
-                  </span>
-                  <span className="report-settings-actions">
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className="report-settings-move"
-                      disabled={pending || index === 0}
-                      aria-label={t("settings.report.moveUp", {
-                        model: model.model,
-                      })}
-                      onClick={() => move(index, -1)}
-                    >
-                      <ArrowUp />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className="report-settings-move"
-                      disabled={pending || index === value.models.length - 1}
-                      aria-label={t("settings.report.moveDown", {
-                        model: model.model,
-                      })}
-                      onClick={() => move(index, 1)}
-                    >
-                      <ArrowDown />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      disabled={pending}
-                      aria-label={t("settings.report.remove", {
-                        model: model.model,
-                      })}
-                      onClick={() =>
-                        void change({
-                          ...value,
-                          models: value.models.filter((_, i) => i !== index),
-                        })
-                      }
-                    >
-                      <X />
-                    </Button>
-                  </span>
-                </li>
-              </Fragment>
+                    aria-label={t("settings.report.remove", {
+                      model: model.model,
+                    })}
+                    onClick={() =>
+                      void change({
+                        ...value,
+                        models: value.models.filter((_, i) => i !== index),
+                      })
+                    }
+                  >
+                    <X />
+                  </Button>
+                </span>
+              </li>
             ))}
           </ol>
           {value.models.length < MAX_MODELS && (
