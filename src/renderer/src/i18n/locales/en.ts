@@ -198,6 +198,7 @@ const en = {
   },
   common: {
     delete: "Delete",
+    done: "Done",
     cancel: "Cancel",
     workingPlaceholder: "Working…",
     copied: "Copied",

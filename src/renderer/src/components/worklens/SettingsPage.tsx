@@ -1,4 +1,3 @@
-import { BackgroundModels } from "./ReportSettings";
 import { PersonalizationSettings } from "./PersonalizationSettings";
 import { UserRound } from "lucide-react";
 import { settingsFailure } from "./settings-notification";
@@ -443,25 +442,11 @@ export function SettingsPage({
                 settings={data.settings}
                 providers={data.providers}
                 models={() => setSection("models")}
+                saveSettings={save}
               />
             )}
             {section === "models" && (
               <>
-                <div className="mb-6">
-                  <BackgroundModels
-                    modelsOnly
-                    settings={data.settings}
-                    providers={data.providers}
-                    save={save}
-                    onManageModels={() =>
-                      document
-                        .querySelector<HTMLInputElement>(
-                          ".settings-toolbar input",
-                        )
-                        ?.focus()
-                    }
-                  />
-                </div>
                 <div className="settings-toolbar">
                   <SearchInput
                     aria-label={t("settings.searchModels")}

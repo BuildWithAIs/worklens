@@ -362,3 +362,14 @@
     transition: none;
   }
 }
+
+/* The dialog's title and description already name and explain the list. */
+.personal-dialog .report-settings {
+  border: 0;
+}
+.personal-dialog .report-settings-models {
+  padding: 0;
+}
+.personal-dialog .report-settings-heading {
+  display: none;
+}

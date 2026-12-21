@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Radio } from "@base-ui/react/radio";
+import { BackgroundModels } from "./ReportSettings";
 import { ProviderIcon } from "./ProviderIcon";
 import {
   Item,
@@ -42,7 +43,7 @@ import type {
 } from "../../../../shared/contracts";
 import "./personalization.css";
 /** The main dialog: Soul, the memory list, or consent for automatic runs. */
-type Panel = "profile" | "list" | "auto";
+type Panel = "profile" | "list" | "auto" | "models";
 /** Steps that open over the memory list, which stays open behind them. */
 type Step = "edit" | "remove" | "clear" | "history" | "review";
 const api = window.worklens;
@@ -142,12 +143,15 @@ export function PersonalizationSettings({
   settings,
   providers,
   models,
+  saveSettings,
   conversations,
 }: {
   conversations: { id: string; title: string }[];
   settings: Settings;
   providers: ProviderInfo[];
+  /** Opens the Models page, to turn on providers. */
   models: () => void;
+  saveSettings: (patch: Partial<Settings>) => Promise<void>;
 }) {
   const { t, language } = useAppTranslation();
   const [s, set] = useState<Personalization>();
@@ -185,8 +189,9 @@ export function PersonalizationSettings({
     fail("");
     setStep(undefined);
     show(next);
-    // Background organization may have added memories since the page loaded.
-    if (next === "list")
+    // Background organization may have added memories since the page loaded,
+    // and changing background models can turn automatic organization off.
+    if (next === "list" || panel === "models")
       void api.invoke("personal", undefined).then(set, () => {});
   }
   /** Opens a step over the memory list, or returns to the list. */
@@ -273,6 +278,7 @@ export function PersonalizationSettings({
     profile: t("settings.personal.soul"),
     list: t("settings.personal.memory"),
     auto: t("settings.personal.auto"),
+    models: t("settings.personal.models"),
   };
   const stepTitles = {
     edit: id ? t("thread.edit") : t("settings.personal.add"),
@@ -452,7 +458,11 @@ export function PersonalizationSettings({
             title={t("settings.personal.models")}
             hint={t("settings.personal.modelHint")}
           >
-            <Button variant="ghost" className="max-w-60" onClick={models}>
+            <Button
+              variant="ghost"
+              className="max-w-60"
+              onClick={() => open("models")}
+            >
               <span className="truncate">
                 {choices[0]
                   ? modelName(choices[0])
@@ -497,6 +507,11 @@ export function PersonalizationSettings({
             {panel === "profile" && (
               <DialogDescription>
                 {t("settings.personal.profileHint")}
+              </DialogDescription>
+            )}
+            {panel === "models" && (
+              <DialogDescription>
+                {t("settings.report.modelsHint")}
               </DialogDescription>
             )}
             {panel === "list" && (
@@ -573,6 +588,18 @@ export function PersonalizationSettings({
               ))}
             </div>
           )}
+          {panel === "models" && (
+            <BackgroundModels
+              modelsOnly
+              settings={settings}
+              providers={providers}
+              save={saveSettings}
+              onManageModels={() => {
+                open();
+                models();
+              }}
+            />
+          )}
           {panel === "auto" && (
             <>
               <p>{t("settings.personal.future")}</p>
@@ -613,6 +640,8 @@ export function PersonalizationSettings({
                   {t("settings.personal.add")}
                 </Button>
               </>
+            ) : panel === "models" ? (
+              <Button onClick={() => open()}>{t("common.done")}</Button>
             ) : (
               <Button variant="outline" disabled={busy} onClick={() => open()}>
                 {t("common.cancel")}
@@ -814,12 +843,7 @@ export function PersonalizationSettings({
                 )}
                 {step === "history" &&
                   (noModels ? (
-                    <Button
-                      onClick={() => {
-                        open();
-                        models();
-                      }}
-                    >
+                    <Button onClick={() => open("models")}>
                       {t("settings.personal.choose")}
                     </Button>
                   ) : (

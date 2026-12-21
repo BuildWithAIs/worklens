@@ -183,6 +183,7 @@ const zhCN = {
   },
   common: {
     delete: "删除",
+    done: "完成",
     cancel: "取消",
     workingPlaceholder: "处理中…",
     copied: "已复制",

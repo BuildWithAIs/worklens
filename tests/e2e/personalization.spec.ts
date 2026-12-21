@@ -82,10 +82,15 @@ test("Soul, memory review and temporary chats through real IPC", async ({}, info
     await page.keyboard.press("Escape");
     await expect(page.locator(".personal-dialog")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("personalization.png") });
+    // Background models are chosen here, not on the Models page.
     await click("Select models");
-    await expect(page.locator(".report-settings")).toContainText(
-      "Background models",
-    );
+    await expect(
+      page.getByRole("dialog", { name: "Background models" }),
+    ).toContainText("Add model");
+    await click("Done");
+    await expect(page.locator(".personal-dialog")).toHaveCount(0);
+    await click("Models");
+    await expect(page.locator(".report-settings")).toHaveCount(0);
     await page.evaluate(() =>
       window.worklens.invoke("settings", {
         backgroundModels: [
