@@ -146,3 +146,87 @@ test("merging is opt-in, scoped to selected originals and skips conversation his
     "Concise replies",
   ]);
 });
+
+test("automatic review keeps one-chat evidence until a later batch confirms it", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const dir = await mkdtemp(join(tmpdir(), "wl-memory-"));
+  roots.push(dir);
+  const data: SessionDigest[] = [];
+  const completeSimple = vi.fn(async () => ({
+    stopReason: "stop",
+    usage: { totalTokens: 35 },
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify([{ text: "Prefers concise answers", refs: [1] }]),
+      },
+    ],
+  }));
+  const m = new PersonalMemoryService(
+    dir,
+    { getModel: () => ({}), completeSimple } as unknown as ModelRuntime,
+    () => [{ provider: "local", model: "first" }],
+    (s) => s,
+    async () => data,
+    () => false,
+  );
+  services.push(m);
+  await m.change(0, { action: "automatic", enabled: true });
+  const start = Date.now();
+  const hour = 3600000,
+    day = 24 * hour;
+  // One chat a day, each stating the same preference once.
+  for (const [i, id] of ["mon", "tue"].entries()) {
+    data.push({
+      id,
+      prompts: [
+        { text: "Please keep answers concise", at: start + i * day + hour },
+      ],
+    } as SessionDigest);
+    vi.setSystemTime(start + (i + 1) * day + 2 * hour);
+    await m.organize(0, (await m.read()).revision, true);
+  }
+  expect(completeSimple).toHaveBeenCalledTimes(2);
+  const saved = (await m.read()).entries;
+  expect(saved.map((e) => e.text)).toEqual(["Prefers concise answers"]);
+  expect(saved[0].sources).toEqual(["mon", "tue"]);
+});
+
+test("typed preferences may mention tokens; credentials are still refused", async () => {
+  const { m } = await setup();
+  const saved = await m.change(0, {
+    action: "profile",
+    name: "",
+    soul: "请节省 token，回答简洁。Mention the password policy when relevant.",
+  });
+  expect(saved.soul).toContain("token");
+  for (const text of [
+    "password: hunter22",
+    "api key = abcdefgh12345678",
+    "sk-abcdefghijklmnop1234",
+    "我的身份证号 110101199003071234",
+  ])
+    await expect(
+      m.change(saved.revision, { action: "put", text }),
+    ).rejects.toThrow("MEMORY_SENSITIVE");
+});
+
+test("cancelling a manual organization stops it before any fallback", async () => {
+  const { m, completeSimple } = await setup();
+  completeSimple.mockImplementationOnce(
+    (...args: unknown[]) =>
+      new Promise<never>((_, reject) =>
+        (args[2] as { signal: AbortSignal }).signal.addEventListener(
+          "abort",
+          () => reject(Error("abort")),
+        ),
+      ),
+  );
+  const run = m.organize(7, 0);
+  await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(1));
+  m.cancel();
+  await expect(run).rejects.toThrow("MEMORY_CANCELLED");
+  expect(completeSimple).toHaveBeenCalledTimes(1);
+  // The next run is not blocked by the cancelled one.
+  expect((await m.organize(7, 0)).items.length).toBeGreaterThan(0);
+});

@@ -199,6 +199,7 @@ export function requestHandlers(context: RequestContext): RequestHandlers {
       agents.memory.change(revision, change),
     organizeMemory: ({ days, revision, merge }) =>
       agents.memory.organize(days, revision, false, merge),
+    cancelMemory: () => agents.memory.cancel(),
     reportSummary: (input) => agents.reportSummary(input),
     generateReportSummary: (input) => {
       const settings = state.value.reportSummary;

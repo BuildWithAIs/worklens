@@ -53,7 +53,16 @@ test("Soul, memory review and temporary chats through real IPC", async ({}, info
     await page.locator(".personal-card").first().click();
     await page.locator(".personal-dialog input").fill("FixtureName");
     await page.locator(".personal-dialog textarea").fill("AlphaStyle");
+    // Background work saves while the dialog is open; the draft still saves.
+    await page.evaluate(async () => {
+      const { revision } = await window.worklens.invoke("personal", undefined);
+      await window.worklens.invoke("changeMemory", {
+        revision,
+        change: { action: "use", enabled: true },
+      });
+    });
     await click("Save");
+    await expect(page.locator(".personal-dialog")).toHaveCount(0);
     // Steps open over the memory list, which stays open behind them.
     const list = page.locator(".personal-dialog:not(.personal-step)");
     const step = page.locator(".personal-step");
@@ -118,9 +127,10 @@ test("Soul, memory review and temporary chats through real IPC", async ({}, info
     const id = await send("I prefer concise replies");
     expect(JSON.stringify(server.requests.at(-1))).toContain("AlphaStyle");
     expect(JSON.stringify(server.requests.at(-1))).toContain("TestPreference");
-    await page.evaluate(() =>
+    await page.evaluate(async () =>
       window.worklens.invoke("changeMemory", {
-        revision: 2,
+        revision: (await window.worklens.invoke("personal", undefined))
+          .revision,
         change: { action: "profile", name: "FixtureName", soul: "BetaStyle" },
       }),
     );

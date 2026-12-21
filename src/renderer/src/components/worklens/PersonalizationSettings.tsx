@@ -185,6 +185,9 @@ export function PersonalizationSettings({
     fail("");
     setStep(undefined);
     show(next);
+    // Background organization may have added memories since the page loaded.
+    if (next === "list")
+      void api.invoke("personal", undefined).then(set, () => {});
   }
   /** Opens a step over the memory list, or returns to the list. */
   function go(next?: Step) {
@@ -197,24 +200,49 @@ export function PersonalizationSettings({
     try {
       await fn();
     } catch (e) {
+      if (String(e).includes("MEMORY_CANCELLED")) return;
       fail(
-        String(e).includes("MEMORY_SENSITIVE")
-          ? t("settings.personal.sensitive")
-          : String(e).includes("MEMORY_DUPLICATE")
-            ? t("settings.personal.duplicate")
-            : String(e).includes("MEMORY_FULL")
-              ? t("settings.personal.full")
-              : t("settings.personal.error"),
+        /MEMORY_(?:CHANGED|STALE)/.test(String(e))
+          ? t("settings.personal.changed")
+          : String(e).includes("MEMORY_SENSITIVE")
+            ? t("settings.personal.sensitive")
+            : String(e).includes("MEMORY_DUPLICATE")
+              ? t("settings.personal.duplicate")
+              : String(e).includes("MEMORY_FULL")
+                ? t("settings.personal.full")
+                : t("settings.personal.error"),
       );
     } finally {
       wait(false);
     }
   }
+  /**
+   * Background work (automatic organization, a temporary chat) also saves, so
+   * the revision this page holds can go stale while a dialog is open. Changes
+   * that stand on their own are retried on the latest revision, keeping the
+   * draft; clearing or accepting suggestions depends on what was shown, so
+   * those ask the person to check again.
+   */
   function save(change: MemoryChange, done: () => void = () => open()) {
     void run(async () => {
-      set(
-        await api.invoke("changeMemory", { revision: state.revision, change }),
-      );
+      let result: Personalization;
+      try {
+        result = await api.invoke("changeMemory", {
+          revision: state.revision,
+          change,
+        });
+      } catch (e) {
+        if (!String(e).includes("MEMORY_CHANGED")) throw e;
+        const fresh = await api.invoke("personal", undefined);
+        set(fresh);
+        if (change.action === "clear" || change.action === "accept")
+          throw Error("MEMORY_STALE");
+        result = await api.invoke("changeMemory", {
+          revision: fresh.revision,
+          change,
+        });
+      }
+      set(result);
       done();
     });
   }
@@ -231,6 +259,10 @@ export function PersonalizationSettings({
       choose(merge ? [] : result.items.map((e) => e.id));
       go("review");
     });
+  }
+  const organizing = busy && step === "history";
+  function cancelOrganize() {
+    void api.invoke("cancelMemory", undefined).catch(() => {});
   }
   function profile() {
     setName(state.name);
@@ -608,7 +640,9 @@ export function PersonalizationSettings({
           <Dialog
             open={panel === "list" && !!step}
             onOpenChange={(v) => {
-              if (!v && !busy) go();
+              if (v) return;
+              if (organizing) cancelOrganize();
+              else if (!busy) go();
             }}
           >
             <DialogContent
@@ -743,7 +777,11 @@ export function PersonalizationSettings({
               )}
               {step && warning}
               <DialogFooter>
-                <Button variant="outline" disabled={busy} onClick={() => go()}>
+                <Button
+                  variant="outline"
+                  disabled={busy && !organizing}
+                  onClick={() => (organizing ? cancelOrganize() : go())}
+                >
                   {step === "review" && !items.length
                     ? t("common.close")
                     : t("common.cancel")}

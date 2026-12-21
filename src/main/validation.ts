@@ -68,6 +68,7 @@ const backgroundModels = z
 const revision = z.number().int().nonnegative();
 export const schemas = {
   personal: z.undefined(),
+  cancelMemory: z.undefined(),
   organizeMemory: z
     .object({
       days: z.number().int().min(0).max(3660),
