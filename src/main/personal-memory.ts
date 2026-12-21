@@ -216,6 +216,11 @@ export class PersonalMemoryService {
           );
           s.forgotten.push(...removed.map((e) => hash(e.text)));
           s.entries = s.entries.filter((e) => !removed.includes(e));
+          if (c.action === "clear") {
+            // Start over: no evidence from before clearing counts later.
+            s.candidates = [];
+            s.cursor = Date.now();
+          }
           break;
         }
         case "accept": {
@@ -446,7 +451,9 @@ export class PersonalMemoryService {
                 // A preference needs two chats. Evidence from earlier batches
                 // counts, so one chat a day is enough over time.
                 const match = pool.find(
-                  (c) => hash(c.text) === hash(text) || similar(c.text, text),
+                  // Exact wording only: similar text can mean the opposite
+                  // ("prefers examples" / "prefers no examples").
+                  (c) => hash(c.text) === hash(text),
                 );
                 support = [...new Set([...(match?.sources ?? []), ...sources])];
                 if (support.length < 2) {

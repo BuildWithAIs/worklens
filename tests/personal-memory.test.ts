@@ -230,3 +230,73 @@ test("cancelling a manual organization stops it before any fallback", async () =
   // The next run is not blocked by the cancelled one.
   expect((await m.organize(7, 0)).items.length).toBeGreaterThan(0);
 });
+
+// One chat a day; the model reports `replies[i]` for day i's chat.
+async function daily(
+  replies: string[],
+  after?: (day: number, m: PersonalMemoryService) => Promise<unknown>,
+) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const dir = await mkdtemp(join(tmpdir(), "wl-memory-"));
+  roots.push(dir);
+  const data: SessionDigest[] = [];
+  let call = 0;
+  const completeSimple = vi.fn(async () => ({
+    stopReason: "stop",
+    usage: { totalTokens: 35 },
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify([{ text: replies[call++], refs: [1] }]),
+      },
+    ],
+  }));
+  const m = new PersonalMemoryService(
+    dir,
+    { getModel: () => ({}), completeSimple } as unknown as ModelRuntime,
+    () => [{ provider: "local", model: "first" }],
+    (s) => s,
+    async () => data,
+    () => false,
+  );
+  services.push(m);
+  await m.change(0, { action: "automatic", enabled: true });
+  let clock = Date.now();
+  for (const [i] of replies.entries()) {
+    clock += 3600000;
+    data.push({
+      id: `day${i}`,
+      prompts: [{ text: "About how I like answers", at: clock }],
+    } as SessionDigest);
+    clock += 86400000;
+    vi.setSystemTime(clock);
+    await m.organize(0, (await m.read()).revision, true);
+    await after?.(i, m);
+  }
+  return (await m.read()).entries;
+}
+
+test("automatic evidence counts only for the same wording", async () => {
+  expect(
+    await daily([
+      "Prefers detailed explanations with examples",
+      "Prefers no detailed explanations with examples",
+    ]),
+  ).toEqual([]);
+});
+
+test("clearing memories also discards evidence collected before it", async () => {
+  const saved = await daily(
+    [
+      "Prefers concise answers",
+      "Prefers concise answers",
+      "Prefers concise answers",
+    ],
+    async (day, m) => {
+      if (day === 0)
+        await m.change((await m.read()).revision, { action: "clear" });
+      if (day === 1) expect((await m.read()).entries).toEqual([]);
+    },
+  );
+  expect(saved.map((e) => e.sources)).toEqual([["day1", "day2"]]);
+});
