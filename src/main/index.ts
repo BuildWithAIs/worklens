@@ -23,6 +23,7 @@ import { AgentService } from "./agent-service";
 import { ProviderService, registerAzureCompatibility } from "./providers";
 import { schemas, externalUrl } from "./validation";
 import { binaryRequests, requestHandlers } from "./ipc";
+import { backgroundModel } from "../shared/contracts";
 import type { ChatEvent, Requests } from "../shared/contracts";
 import { ChatUpdates } from "./chat-updates";
 import { createConnectors } from "./connectors";
@@ -169,10 +170,7 @@ else {
         connectors.jevConsent,
         mcpService,
         () => state.value.codemodeEnabled !== false,
-        () =>
-          state.value.backgroundModels ??
-          state.value.reportSummary?.models ??
-          [],
+        () => backgroundModel(state.value),
       );
       agents = agentService;
       await agentService.initialize();

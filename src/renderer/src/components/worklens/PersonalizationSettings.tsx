@@ -1,21 +1,22 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useState, useEffect, useRef, type ReactNode } from "react";
 import {
-  Heart,
   Brain,
-  ChevronRight,
-  Pencil,
+  CircleAlert,
+  Heart,
+  Info,
+  LoaderCircle,
   Sparkles,
-  Plus,
-  Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/tooltip";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
-import { RadioGroup } from "@/components/ui/radio-group";
-import { Radio } from "@base-ui/react/radio";
-import { BackgroundModels } from "./ReportSettings";
+import { BackgroundModel } from "./ReportSettings";
+import type { MemoryChanges } from "./memory-changes";
+import { MemoryEditor, type MemoryEditorHandle } from "./MemoryEditor";
+import { MemoryModelCard } from "./MemoryModelCard";
 import { ProviderIcon } from "./ProviderIcon";
 import {
   Item,
@@ -32,29 +33,22 @@ import {
   DialogFooter,
   DialogHeader,
 } from "@/components/ui/dialog";
-import { useAppTranslation } from "@/i18n";
+import { languageTag, useAppTranslation } from "@/i18n";
+import { formatElapsed } from "@/lib/overview-format";
 import type {
   ProviderInfo,
+  ReportSummaryModel,
   Settings,
   Personalization,
-  MemorySuggestion,
-  PersonalMemory,
   MemoryChange,
 } from "../../../../shared/contracts";
+import { MEMORY_LIMIT, backgroundModel } from "../../../../shared/contracts";
 import "./personalization.css";
-/** The main dialog: Soul, the memory list, or consent for automatic runs. */
-type Panel = "profile" | "list" | "auto" | "models";
-/** Steps that open over the memory list, which stays open behind them. */
-type Step = "edit" | "remove" | "clear" | "history" | "review";
+/** What the dialog is for. */
+type Panel = "profile" | "memory" | "auto";
+/** Edits by AI wait for a yes. Typing is saved as it happens. */
+type Proposal = { id: string; changes: MemoryChanges; before: string };
 const api = window.worklens;
-function Row({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="personal-row">
-      <div>{title}</div>
-      {children}
-    </div>
-  );
-}
 function Entry({
   title,
   hint,
@@ -98,55 +92,12 @@ function Pattern({ memory = false }) {
     </svg>
   );
 }
-/** A row of mutually exclusive choices that reads as one control. */
-function Segments({
-  label,
-  value,
-  options,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: [string, string][];
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <RadioGroup
-      aria-label={label}
-      className="personal-segments"
-      value={value}
-      disabled={disabled}
-      onValueChange={(next) => onChange(String(next))}
-    >
-      {options.map(([key, text]) => (
-        <Radio.Root
-          key={key}
-          value={key}
-          nativeButton
-          render={
-            <button
-              type="button"
-              data-slot="personal-segment"
-              className="personal-segment"
-            />
-          }
-        >
-          {text}
-        </Radio.Root>
-      ))}
-    </RadioGroup>
-  );
-}
 export function PersonalizationSettings({
   settings,
   providers,
   models,
   saveSettings,
-  conversations,
 }: {
-  conversations: { id: string; title: string }[];
   settings: Settings;
   providers: ProviderInfo[];
   /** Opens the Models page, to turn on providers. */
@@ -155,50 +106,149 @@ export function PersonalizationSettings({
 }) {
   const { t, language } = useAppTranslation();
   const [s, set] = useState<Personalization>();
-  const [panel, show] = useState<Panel>();
-  const [step, setStep] = useState<Step>();
+  // The panel outlives `shown`, so its contents stay put while it fades out.
+  const [panel, setPanel] = useState<Panel>("memory");
+  const [shown, setShown] = useState(false);
+  // The editor's text, and the same text as last loaded or saved.
+  const [memory, showMemory] = useState({ base: "", clean: "", text: "" });
+  // Saving runs behind typing, so it reads the latest text from here.
+  const latest = useRef(memory);
+  const setMemory = (patch: Partial<typeof memory>) => {
+    latest.current = { ...latest.current, ...patch };
+    showMemory(latest.current);
+  };
+  const saving = useRef<Promise<boolean>>(undefined);
+  const [edited, setEdited] = useState(false);
+  const [proposal, setProposal] = useState<Proposal>();
+  const [organizing, setOrganizing] = useState(false);
+  const [consenting, setConsenting] = useState(false);
+  const [asking, setAsking] = useState<"discard" | "clear">();
+  const [note, setNote] = useState("");
+  // What an automatic update changed, until it was seen once.
+  const [unseen, setUnseen] = useState<string>();
   const [name, setName] = useState(""),
-    [text, setText] = useState(""),
-    [id, select] = useState<string>();
-  const [days, range] = useState(7),
-    [merge, setMerge] = useState(false),
-    [items, suggest] = useState<MemorySuggestion[]>([]),
-    [sample, count] = useState(0),
-    [tokens, setTokens] = useState(0),
-    [selected, choose] = useState<string[]>([]);
+    [text, setText] = useState("");
+  const [profileClean, setProfileClean] = useState({ name: "", soul: "" });
+  const savedProfile = useRef(profileClean);
+  const typedProfile = useRef(profileClean);
+  typedProfile.current = { name, soul: text };
+  const soulInput = useRef<HTMLTextAreaElement>(null);
   const [busy, wait] = useState(false),
     [error, fail] = useState("");
-  const choices =
-    settings.backgroundModels ?? settings.reportSummary?.models ?? [];
+  const choice = backgroundModel(settings);
   useEffect(() => {
     void api
       .invoke("personal", undefined)
       .then(set, () => fail(t("settings.personal.error")));
   }, [t]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const editor = useRef<MemoryEditorHandle>(null);
+  // Keeps "Updated … ago" current while the page stays open.
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (panel) heading.current?.focus();
-  }, [panel]);
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [s?.updated, shown]);
+  const profileDirty = name !== profileClean.name || text !== profileClean.soul;
+  const soulCleared = !text.trim() && !!profileClean.soul.trim();
+  const profileWaiting =
+    shown && panel === "profile" && profileDirty && !soulCleared;
+  const autosaveProfile = useRef<() => Promise<boolean>>(undefined);
   useEffect(() => {
-    if (step) stepHeading.current?.focus();
-  }, [step]);
+    if (!profileWaiting) return;
+    const timer = setTimeout(() => void autosaveProfile.current?.(), 800);
+    return () => clearTimeout(timer);
+  }, [profileWaiting, name, text]);
+  const autosave = useRef<() => Promise<boolean>>(undefined);
+  const waiting =
+    shown &&
+    panel === "memory" &&
+    !proposal &&
+    !organizing &&
+    memory.text !== memory.clean &&
+    // An emptied editor is often about to be refilled; closing asks instead.
+    !!memory.text.trim();
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => void autosave.current?.(), 800);
+    return () => clearTimeout(timer);
+  }, [waiting, memory.text]);
   if (!s) return <p role="status">{error}</p>;
   const state = s;
   function open(next?: Panel) {
     fail("");
-    setStep(undefined);
-    show(next);
-    // Background organization may have added memories since the page loaded,
-    // and changing background models can turn automatic organization off.
-    if (next === "list" || panel === "models")
-      void api.invoke("personal", undefined).then(set, () => {});
+    if (next) setPanel(next);
+    setShown(!!next);
+    void api.invoke("personal", undefined).then(set, () => {});
   }
-  /** Opens a step over the memory list, or returns to the list. */
-  function go(next?: Step) {
+  /** Opens the editor on the latest document; chats may have added to it. */
+  async function openMemory() {
+    const fresh = await api.invoke("personal", undefined).catch(() => state);
+    set(fresh);
     fail("");
-    setStep(next);
+    setMemory({
+      base: fresh.document,
+      clean: fresh.document,
+      text: fresh.document,
+    });
+    setProposal(undefined);
+    setConsenting(false);
+    setAsking(undefined);
+    setEdited(false);
+    setNote("");
+    setUnseen(fresh.before ?? undefined);
+    // Not retried: if memory just changed again, that has not been shown.
+    if (typeof fresh.before === "string")
+      void api
+        .invoke("changeMemory", {
+          revision: fresh.revision,
+          change: { action: "seen" },
+        })
+        .then(set, () => {});
+    setPanel("memory");
+    setShown(true);
   }
+  /** Closes the dialog once everything is saved, or asks what to do. */
+  async function close() {
+    if (organizing) return cancelOrganize();
+    if (busy) return;
+    if (panel === "memory") {
+      const { base, text } = latest.current;
+      if (proposal) return setAsking("discard");
+      if (!text.trim() && base) return setAsking("clear");
+      if (text.trim() && !(await saveTyping())) return setAsking("discard");
+    }
+    if (panel === "profile") {
+      if (soulCleared) return setAsking("clear");
+      if (!(await saveProfile())) return setAsking("discard");
+    }
+    open();
+  }
+  /** Escape closes what is in front of the text before it closes the dialog. */
+  function back() {
+    if (asking) keepEditing();
+    else if (consenting && !busy) setConsenting(false);
+    else void close();
+  }
+  function keepEditing() {
+    setAsking(undefined);
+    (panel === "profile" ? soulInput : editor).current?.focus();
+  }
+  const explain = (e: unknown) =>
+    String(e).includes("MEMORY_CHANGED")
+      ? t("settings.personal.changed")
+      : String(e).includes("MEMORY_TIMEOUT")
+        ? t("settings.personal.timedOut")
+        : /MEMORY_(?:FAILED|MODELS|BUSY)/.test(String(e))
+          ? t("settings.personal.organizeFailed")
+          : String(e).includes("MEMORY_SENSITIVE")
+            ? t("settings.personal.sensitive")
+            : String(e).includes("MEMORY_DUPLICATE")
+              ? t("settings.personal.duplicate")
+              : String(e).includes("MEMORY_FULL")
+                ? t("settings.personal.full")
+                : t("settings.personal.error");
   async function run(fn: () => Promise<void>) {
     wait(true);
     fail("");
@@ -206,103 +256,213 @@ export function PersonalizationSettings({
       await fn();
     } catch (e) {
       if (String(e).includes("MEMORY_CANCELLED")) return;
-      fail(
-        /MEMORY_(?:CHANGED|STALE)/.test(String(e))
-          ? t("settings.personal.changed")
-          : String(e).includes("MEMORY_SENSITIVE")
-            ? t("settings.personal.sensitive")
-            : String(e).includes("MEMORY_DUPLICATE")
-              ? t("settings.personal.duplicate")
-              : String(e).includes("MEMORY_FULL")
-                ? t("settings.personal.full")
-                : t("settings.personal.error"),
-      );
+      fail(explain(e));
     } finally {
       wait(false);
     }
   }
   /**
    * Background work (automatic organization, a temporary chat) also saves, so
-   * the revision this page holds can go stale while a dialog is open. Changes
-   * that stand on their own are retried on the latest revision, keeping the
-   * draft; clearing or accepting suggestions depends on what was shown, so
-   * those ask the person to check again.
+   * the revision this page holds can go stale while a dialog is open. The
+   * change is then retried on the latest one, keeping what was typed.
    */
-  function save(change: MemoryChange, done: () => void = () => open()) {
-    void run(async () => {
-      let result: Personalization;
-      try {
-        result = await api.invoke("changeMemory", {
-          revision: state.revision,
-          change,
-        });
-      } catch (e) {
-        if (!String(e).includes("MEMORY_CHANGED")) throw e;
-        const fresh = await api.invoke("personal", undefined);
-        set(fresh);
-        if (change.action === "clear" || change.action === "accept")
-          throw Error("MEMORY_STALE");
-        result = await api.invoke("changeMemory", {
-          revision: fresh.revision,
-          change,
-        });
-      }
-      set(result);
-      done();
-    });
-  }
-  function organize() {
-    void run(async () => {
-      const result = await api.invoke("organizeMemory", {
-        days,
-        merge,
+  async function commit(change: MemoryChange) {
+    let result: Personalization;
+    try {
+      result = await api.invoke("changeMemory", {
         revision: state.revision,
+        change,
       });
-      suggest(result.items);
-      count(result.sampled);
-      setTokens(result.tokens);
-      choose(merge ? [] : result.items.map((e) => e.id));
-      go("review");
-    });
+    } catch (e) {
+      if (!String(e).includes("MEMORY_CHANGED")) throw e;
+      const fresh = await api.invoke("personal", undefined);
+      set(fresh);
+      result = await api.invoke("changeMemory", {
+        revision: fresh.revision,
+        change,
+      });
+    }
+    set(result);
+    return result;
   }
-  const organizing = busy && step === "history";
+  function save(
+    change: MemoryChange,
+    done: (result: Personalization) => void = () => open(),
+  ) {
+    void run(async () => done(await commit(change)));
+  }
+  /** Saves what was typed, without getting in the way of typing more. */
+  async function saveTyping(): Promise<boolean> {
+    if (saving.current) await saving.current;
+    const { base, clean, text } = latest.current;
+    if (text === clean) return true;
+    const job = (async () => {
+      try {
+        const { document, before } = await commit({
+          action: "write",
+          base,
+          text,
+          checkpoint: !edited || undefined,
+        });
+        setEdited(true);
+        fail("");
+        if (document !== text.trim() && latest.current.text === text) {
+          // Something saved elsewhere was merged in; show it too.
+          const merged = editor.current?.replace(document, before ?? undefined);
+          const shown = merged?.text ?? document;
+          setMemory({ base: document, clean: shown, text: shown });
+          if (merged && typeof before === "string") {
+            setUnseen(before);
+            announce(merged.changes);
+          }
+        } else setMemory({ base: text.trim(), clean: text });
+        return true;
+      } catch (e) {
+        fail(explain(e));
+        return false;
+      }
+    })();
+    saving.current = job;
+    const saved = await job;
+    saving.current = undefined;
+    return saved;
+  }
+  autosave.current = saveTyping;
+  async function saveProfile(): Promise<boolean> {
+    if (saving.current) await saving.current;
+    const typed = typedProfile.current;
+    if (
+      typed.name === savedProfile.current.name &&
+      typed.soul === savedProfile.current.soul
+    )
+      return true;
+    const job = commit({ action: "profile", ...typed }).then(
+      () => {
+        savedProfile.current = typed;
+        setProfileClean(typed);
+        setEdited(true);
+        fail("");
+        return true;
+      },
+      (e) => {
+        fail(explain(e));
+        return false;
+      },
+    );
+    saving.current = job;
+    const saved = await job;
+    saving.current = undefined;
+    return saved;
+  }
+  autosaveProfile.current = saveProfile;
+  /** Has AI edit the text in the editor. Nothing is stored until accepted. */
+  async function organize(model?: ReportSummaryModel) {
+    if (latest.current.text.trim() && !(await saveTyping())) return;
+    if (!model && !choice) {
+      setConsenting(true);
+      return;
+    }
+    setConsenting(false);
+    setOrganizing(true);
+    setNote("");
+    void run(async () => {
+      if (model) await saveSettings({ backgroundModels: [model] });
+      const before = latest.current.text;
+      const result = await api.invoke("organizeMemory", { document: before });
+      const next =
+        result.document === before
+          ? undefined
+          : editor.current?.replace(result.document, before);
+      if (!next || next.text === before) {
+        setNote(
+          result.sampled
+            ? t("settings.personal.nothingFound", { count: result.sampled })
+            : t("settings.personal.noMessages"),
+        );
+        return;
+      }
+      setMemory({ text: next.text });
+      setProposal({ id: result.id, changes: next.changes, before });
+    }).finally(() => setOrganizing(false));
+  }
+  /** Puts back what the editor held before the proposed changes. */
+  function rejectProposal() {
+    if (!proposal) return;
+    fail("");
+    const text =
+      editor.current?.replace(proposal.before).text ?? proposal.before;
+    setMemory({ text });
+    setProposal(undefined);
+    editor.current?.focus();
+  }
+  /** Goes back to the text from before the automatic update. */
+  function undoUpdate() {
+    if (unseen === undefined) return;
+    const { base } = latest.current;
+    save(
+      { action: "write", base, text: unseen, checkpoint: true },
+      ({ document }) => {
+        const text = editor.current?.replace(document).text ?? document;
+        setMemory({ base: document, clean: text, text });
+        setUnseen(undefined);
+        setNote("");
+        editor.current?.focus();
+      },
+    );
+  }
   function cancelOrganize() {
     void api.invoke("cancelMemory", undefined).catch(() => {});
+  }
+  const dirty = memory.text !== memory.clean;
+  function acceptProposal() {
+    if (busy || !proposal) return;
+    const { base, text } = latest.current;
+    save(
+      {
+        action: "write",
+        base,
+        text,
+        proposal: proposal.id,
+        checkpoint: true,
+      },
+      ({ document }) => {
+        const next =
+          document === text.trim()
+            ? text
+            : (editor.current?.replace(document).text ?? document);
+        editor.current?.clearMarks();
+        setMemory({ base: document, clean: next, text: next });
+        setProposal(undefined);
+        setEdited(true);
+        editor.current?.focus();
+      },
+    );
   }
   function profile() {
     setName(state.name);
     setText(state.soul);
+    savedProfile.current = { name: state.name, soul: state.soul };
+    setProfileClean(savedProfile.current);
+    setEdited(false);
+    setAsking(undefined);
     open("profile");
   }
   const titles = {
     profile: t("settings.personal.soul"),
-    list: t("settings.personal.memory"),
+    memory: t("settings.personal.memory"),
     auto: t("settings.personal.auto"),
-    models: t("settings.personal.models"),
   };
-  const stepTitles = {
-    edit: id ? t("thread.edit") : t("settings.personal.add"),
-    remove: t("settings.personal.remove"),
-    clear: t("settings.personal.clear"),
-    history: t("settings.personal.organizeTitle"),
-    review: t("settings.personal.review"),
+  const hints = {
+    profile: t("settings.personal.profileHint"),
+    memory: t("settings.personal.listHint"),
+    auto: undefined,
   };
-  const source = (e: PersonalMemory) =>
-    e.sources.length
-      ? [
-          t("settings.personal.source", { count: e.sources.length }),
-          ...e.sources
-            .map((id) => conversations.find((c) => c.id === id)?.title)
-            .filter(Boolean)
-            .slice(0, 3),
-        ].join(" · ")
-      : t("settings.personal.manual");
   const warning = error && (
     <p role="alert" className="text-destructive">
       {error}
     </p>
   );
-  const noModels = !choices.length;
+  const noModels = !choice;
   // Chinese sentences run together; English ones need a space between them.
   const sentences = (...parts: (string | false | undefined)[]) =>
     parts.filter(Boolean).join(language === "zh" ? "" : " ");
@@ -314,59 +474,241 @@ export function PersonalizationSettings({
     ]
       .filter(Boolean)
       .join(" · ") || t("settings.personal.notSet");
-  const modelName = (m: (typeof choices)[number]) =>
-    providers
-      .find((p) => p.id === m.provider)
-      ?.models.find((e) => e.id === m.model)?.name ?? m.model;
-  const modelSummary = (
-    <div className="personal-models">
-      <span className="personal-models-label">
-        {t("settings.personal.sentTo")}
-      </span>
-      <ul>
-        {choices.map((m, i) => (
-          <li key={`${m.provider}/${m.model}`}>
-            <ProviderIcon provider={m.provider} />
-            <span className="truncate">{modelName(m)}</span>
-            {i > 0 && (
-              <span className="personal-models-tag">
-                {t("settings.personal.fallback")}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  const modelName =
+    choice &&
+    (providers
+      .find((p) => p.id === choice.provider)
+      ?.models.find((e) => e.id === choice.model)?.name ??
+      choice.model);
   const commands = [
     [
       "/remember",
       t("settings.personal.argPreference"),
       t("settings.personal.cmdRemember"),
     ],
-    ["/memory", "", t("settings.personal.cmdMemory")],
     [
       "/temporary",
       t("settings.personal.argMessage"),
       t("settings.personal.cmdTemporary"),
     ],
   ];
+  const elapsed =
+    s.updated && formatElapsed(s.updated, now, languageTag(language));
+  const updated =
+    s.document && s.updated
+      ? elapsed
+        ? t("settings.personal.lastSaved", { time: elapsed })
+        : t("settings.personal.justSaved")
+      : undefined;
   const memoryStatus = [
-    s.entries.length
-      ? t("settings.personal.memoryCount", { count: s.entries.length })
-      : t("settings.personal.noMemories"),
+    !s.document
+      ? t("settings.personal.noMemories")
+      : (updated ?? t("common.saved")),
     !s.use && t("settings.personal.notUsed"),
   ]
     .filter(Boolean)
     .join(" · ");
-  const privacy = (
-    <>
-      {modelSummary}
-      <p className="personal-privacy">
-        {step === "history" && merge
-          ? t("settings.personal.mergePrivacy")
-          : t("settings.personal.privacy")}
+  const describe = ({ added, changed, removed }: MemoryChanges) =>
+    [
+      added && t("settings.personal.countAdded", { number: added }),
+      changed && t("settings.personal.countChanged", { number: changed }),
+      removed && t("settings.personal.countRemoved", { number: removed }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const announce = (changes: MemoryChanges) => {
+    const summary = describe(changes);
+    if (summary)
+      setNote(t("settings.personal.autoChanged", { changes: summary }));
+  };
+  const saveStatus = (dirty: boolean, waiting: boolean) =>
+    dirty
+      ? waiting && !error
+        ? t("settings.personal.saving")
+        : t("settings.personal.unsaved")
+      : edited
+        ? t("common.saved")
+        : t("settings.personal.autosaves");
+  const status = organizing ? (
+    <span className="sr-only">{t("settings.personal.busy")}</span>
+  ) : proposal ? (
+    describe(proposal.changes)
+  ) : (
+    saveStatus(dirty, waiting)
+  );
+  const manageModels = () => {
+    void close();
+    models();
+  };
+  const notice = (error || note) && (
+    <div className="personal-notice" data-error={!!error || undefined}>
+      {error ? <CircleAlert /> : <Info />}
+      <p role={error ? "alert" : undefined} aria-live="polite">
+        {error || note}
       </p>
+      {(error === t("settings.personal.organizeFailed") ||
+        error === t("settings.personal.timedOut")) && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            fail("");
+            setConsenting(true);
+          }}
+        >
+          {t("models.chooseModel")}
+        </Button>
+      )}
+      {!error && unseen !== undefined && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={undoUpdate}
+        >
+          {t("settings.personal.undo")}
+        </Button>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={t("common.close")}
+        onClick={() => {
+          fail("");
+          setNote("");
+        }}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+  const over = memory.text.length > MEMORY_LIMIT * 0.9;
+  const question = (
+    <Fragment key="discard">
+      <span role="status" data-ask>
+        {asking === "clear"
+          ? panel === "profile"
+            ? t("settings.personal.clearSoulAsk")
+            : t("settings.personal.clearAsk")
+          : t("settings.personal.discardAsk")}
+      </span>
+      <Button variant="outline" autoFocus onClick={keepEditing}>
+        {t("settings.personal.keepEditing")}
+      </Button>
+      <Button
+        className="personal-discard"
+        disabled={busy}
+        onClick={() =>
+          asking === "clear"
+            ? save(
+                panel === "profile"
+                  ? { action: "profile", name, soul: "" }
+                  : { action: "write", base: memory.base, text: "" },
+              )
+            : open()
+        }
+      >
+        {asking === "clear"
+          ? panel === "profile"
+            ? t("settings.personal.clearSoul")
+            : t("settings.personal.clear")
+          : t("settings.personal.discard")}
+      </Button>
+    </Fragment>
+  );
+  const memoryView = (
+    <>
+      <MemoryEditor
+        ref={editor}
+        initial={memory.base}
+        before={unseen}
+        readOnly={busy || consenting}
+        notice={notice}
+        overlay={
+          organizing ? (
+            <div className="personal-loading">
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+              <span aria-hidden="true">{t("settings.personal.busy")}</span>
+              <Button size="sm" variant="outline" onClick={cancelOrganize}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          ) : (
+            consenting && (
+              <MemoryModelCard
+                settings={settings}
+                providers={providers}
+                current={choice}
+                onStart={(model) => void organize(model)}
+                onClose={() => setConsenting(false)}
+                onManage={manageModels}
+              />
+            )
+          )
+        }
+        onLoad={(clean, changes) => {
+          setMemory({ clean, text: clean });
+          announce(changes);
+        }}
+        onChange={(text) => {
+          fail("");
+          setNote("");
+          setMemory({ text });
+        }}
+        onSave={() => {
+          if (waiting) void saveTyping();
+        }}
+      />
+      <DialogFooter className="personal-footer">
+        {asking ? (
+          question
+        ) : (
+          <Fragment key="main">
+            <span role="status">
+              {status}
+              {over && (
+                <small>
+                  {t("settings.personal.chars", {
+                    count: memory.text.length,
+                    total: MEMORY_LIMIT,
+                  })}
+                </small>
+              )}
+            </span>
+            {proposal ? (
+              <Fragment key="proposal">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={rejectProposal}
+                >
+                  {t("settings.personal.discard")}
+                </Button>
+                <Button disabled={busy} onClick={acceptProposal}>
+                  {t("settings.personal.keep")}
+                </Button>
+              </Fragment>
+            ) : (
+              <Hint
+                key="organize"
+                content={
+                  modelName &&
+                  t("settings.personal.organizeHint", { model: modelName })
+                }
+              >
+                <Button
+                  variant="outline"
+                  disabled={busy || consenting}
+                  onClick={() => void organize()}
+                >
+                  <Sparkles />
+                  {t("settings.personal.organize")}
+                </Button>
+              </Hint>
+            )}
+          </Fragment>
+        )}
+      </DialogFooter>
     </>
   );
   return (
@@ -397,7 +739,7 @@ export function PersonalizationSettings({
           data-slot="personal-card"
           data-tone="memory"
           className="personal-card"
-          onClick={() => open("list")}
+          onClick={() => void openMemory()}
         >
           <Pattern memory />
           <strong>
@@ -406,9 +748,7 @@ export function PersonalizationSettings({
           </strong>
           <small>{t("settings.personal.about")}</small>
           <span className="personal-card-foot">
-            <span data-empty={!s.entries.length || undefined}>
-              {memoryStatus}
-            </span>
+            <span data-empty={!s.document || undefined}>{memoryStatus}</span>
             <span className="personal-card-action">
               {t("settings.personal.manage")}
             </span>
@@ -442,34 +782,37 @@ export function PersonalizationSettings({
                       time: new Date(s.lastRun).toLocaleDateString(),
                       tokens: s.tokens ?? 0,
                     })),
-              needsModels,
             )}
           >
-            <Switch
-              disabled={busy || noModels}
-              aria-label={t("settings.personal.auto")}
-              checked={s.automatic}
-              onCheckedChange={(enabled) =>
-                enabled ? open("auto") : save({ action: "automatic", enabled })
-              }
-            />
+            <Hint content={needsModels || undefined}>
+              <span className="flex">
+                <Switch
+                  disabled={busy || noModels}
+                  aria-label={t("settings.personal.auto")}
+                  checked={s.automatic}
+                  onCheckedChange={(enabled) =>
+                    enabled
+                      ? open("auto")
+                      : save({ action: "automatic", enabled })
+                  }
+                />
+              </span>
+            </Hint>
           </Entry>
           <Entry
             title={t("settings.personal.models")}
             hint={t("settings.personal.modelHint")}
           >
-            <Button
-              variant="ghost"
-              className="max-w-60"
-              onClick={() => open("models")}
-            >
-              <span className="truncate">
-                {choices[0]
-                  ? modelName(choices[0])
-                  : t("settings.personal.choose")}
-              </span>
-              <ChevronRight />
-            </Button>
+            <BackgroundModel
+              settings={settings}
+              providers={providers}
+              save={async (patch) => {
+                await saveSettings(patch);
+                // Clearing the model turns automatic updates off.
+                await api.invoke("personal", undefined).then(set, () => {});
+              }}
+              onManageModels={models}
+            />
           </Entry>
         </ItemGroup>
       </section>
@@ -492,34 +835,49 @@ export function PersonalizationSettings({
           ))}
         </ItemGroup>
       </section>
-      {!panel && warning}
+      {!shown && warning}
       <Dialog
-        open={!!panel}
-        onOpenChange={(v) => {
-          if (!v && !busy) open();
+        open={shown}
+        onOpenChange={(next, details) => {
+          if (next) return;
+          if (details.reason === "escape-key") back();
+          else void close();
         }}
       >
-        <DialogContent className="personal-dialog sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
-              {panel && titles[panel]}
-            </DialogTitle>
-            {panel === "profile" && (
-              <DialogDescription>
-                {t("settings.personal.profileHint")}
-              </DialogDescription>
-            )}
-            {panel === "models" && (
-              <DialogDescription>
-                {t("settings.report.modelsHint")}
-              </DialogDescription>
-            )}
-            {panel === "list" && (
-              <DialogDescription>
-                {t("settings.personal.listHint")}
+        <DialogContent
+          initialFocus={() =>
+            (panel === "memory" && editor.current?.element()) || heading.current
+          }
+          className={
+            panel === "memory"
+              ? "personal-dialog personal-memory sm:max-w-xl"
+              : "personal-dialog sm:max-w-lg"
+          }
+        >
+          <DialogHeader className="personal-header">
+            <div className="personal-heading">
+              <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
+                {titles[panel]}
+              </DialogTitle>
+              {panel === "memory" && updated && (
+                <time
+                  className="personal-updated"
+                  dateTime={new Date(s.updated!).toISOString()}
+                  title={new Date(s.updated!).toLocaleString(
+                    languageTag(language),
+                  )}
+                >
+                  {updated}
+                </time>
+              )}
+            </div>
+            {hints[panel] && (
+              <DialogDescription id="personal-memory-hint">
+                {hints[panel]}
               </DialogDescription>
             )}
           </DialogHeader>
+          {panel === "memory" && memoryView}
           {panel === "profile" && (
             <>
               <label className="personal-field">
@@ -528,17 +886,24 @@ export function PersonalizationSettings({
                   maxLength={80}
                   placeholder={t("settings.personal.namePlaceholder")}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    fail("");
+                    setName(e.target.value);
+                  }}
                 />
               </label>
               <label className="personal-field">
                 {t("settings.personal.style")}
                 <Textarea
+                  ref={soulInput}
                   rows={7}
                   maxLength={3000}
                   placeholder={t("settings.personal.example")}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    fail("");
+                    setText(e.target.value);
+                  }}
                 />
                 <small className="personal-count">
                   {t("settings.personal.chars", {
@@ -549,323 +914,60 @@ export function PersonalizationSettings({
               </label>
             </>
           )}
-          {panel === "list" && (
-            <div className="personal-memory-list">
-              {!s.entries.length && (
-                <p className="personal-memory-empty">
-                  {t("settings.personal.empty")}
-                </p>
-              )}
-              {s.entries.map((e) => (
-                <Row key={e.id} title={e.text}>
-                  <div className="flex">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("thread.edit")}
-                      onClick={() => {
-                        select(e.id);
-                        setText(e.text);
-                        go("edit");
-                      }}
-                    >
-                      <Pencil />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("common.delete")}
-                      onClick={() => {
-                        select(e.id);
-                        setText(e.text);
-                        go("remove");
-                      }}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                </Row>
-              ))}
-            </div>
-          )}
-          {panel === "models" && (
-            <BackgroundModels
-              modelsOnly
-              settings={settings}
-              providers={providers}
-              save={saveSettings}
-              onManageModels={() => {
-                open();
-                models();
-              }}
-            />
-          )}
           {panel === "auto" && (
             <>
               <p>{t("settings.personal.future")}</p>
-              {privacy}
+              <div className="personal-models">
+                <ProviderIcon provider={choice?.provider} />
+                <span className="truncate">{modelName}</span>
+              </div>
+              <p className="personal-privacy">
+                {sentences(
+                  t("settings.personal.privacy"),
+                  t("settings.personal.privacyDetail"),
+                )}
+              </p>
             </>
           )}
-          {panel && !step && warning}
-          <DialogFooter>
-            {panel === "list" ? (
-              <>
-                {!!s.entries.length && (
-                  <Button
-                    variant="ghost"
-                    className="sm:mr-auto"
-                    onClick={() => go("clear")}
-                  >
-                    {t("settings.personal.clear")}
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setMerge(false);
-                    go("history");
-                  }}
-                >
-                  <Sparkles />
-                  {t("settings.personal.organize")}
-                </Button>
-                <Button
-                  onClick={() => {
-                    select(undefined);
-                    setText("");
-                    go("edit");
-                  }}
-                >
-                  <Plus />
-                  {t("settings.personal.add")}
-                </Button>
-              </>
-            ) : panel === "models" ? (
-              <Button onClick={() => open()}>{t("common.done")}</Button>
-            ) : (
-              <Button variant="outline" disabled={busy} onClick={() => open()}>
-                {t("common.cancel")}
-              </Button>
-            )}
-            {panel === "profile" && (
-              <Button
-                disabled={busy}
-                onClick={() => save({ action: "profile", soul: text, name })}
-              >
-                {t("common.save")}
-              </Button>
-            )}
-            {panel === "auto" && (
-              <Button
-                disabled={busy}
-                onClick={() => save({ action: "automatic", enabled: true })}
-              >
-                {t("settings.personal.on")}
-              </Button>
-            )}
-          </DialogFooter>
-          {/* Rendered inside the list's dialog so it opens over it, and
-              closing it returns to the list. */}
-          <Dialog
-            open={panel === "list" && !!step}
-            onOpenChange={(v) => {
-              if (v) return;
-              if (organizing) cancelOrganize();
-              else if (!busy) go();
-            }}
-          >
-            <DialogContent
-              className="personal-dialog personal-step sm:max-w-md"
-              data-step={step}
-            >
-              <DialogHeader>
-                <DialogTitle
-                  ref={stepHeading}
-                  tabIndex={-1}
-                  className="outline-none"
-                >
-                  {step && stepTitles[step]}
-                </DialogTitle>
-                {step === "history" && (
-                  <DialogDescription>
-                    {t("settings.personal.historyHint")}
-                  </DialogDescription>
-                )}
-              </DialogHeader>
-              {step === "edit" && (
-                <Textarea
-                  aria-label={t("settings.personal.memory")}
-                  maxLength={400}
-                  rows={5}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                />
-              )}
-              {(step === "clear" || step === "remove") && (
-                <>
-                  {step === "remove" && (
-                    <blockquote className="personal-quote">{text}</blockquote>
-                  )}
-                  <p>{t("settings.personal.confirm")}</p>
-                </>
-              )}
-              {step === "history" &&
-                (noModels ? (
-                  <p>{t("settings.personal.needsModels")}</p>
+          {panel !== "memory" && (
+            <>
+              {warning}
+              <DialogFooter className="personal-footer">
+                {panel === "profile" ? (
+                  asking ? (
+                    question
+                  ) : (
+                    <Fragment key="profile">
+                      <span role="status">
+                        {saveStatus(profileDirty, profileWaiting)}
+                      </span>
+                      <Button onClick={() => void close()}>
+                        {t("common.done")}
+                      </Button>
+                    </Fragment>
+                  )
                 ) : (
                   <>
-                    <div className="personal-options">
-                      {s.entries.length >= 2 && (
-                        <Segments
-                          label={t("settings.personal.sourceLabel")}
-                          value={merge ? "memories" : "chats"}
-                          disabled={busy}
-                          options={[
-                            ["chats", t("settings.personal.fromChats")],
-                            ["memories", t("settings.personal.fromMemories")],
-                          ]}
-                          onChange={(v) => setMerge(v === "memories")}
-                        />
-                      )}
-                      {merge ? (
-                        <p>{t("settings.personal.mergeHint")}</p>
-                      ) : (
-                        <Segments
-                          label={t("settings.personal.range")}
-                          value={String(days)}
-                          disabled={busy}
-                          options={[7, 30, 0].map((d) => [
-                            String(d),
-                            d
-                              ? t("settings.personal.days", { days: d })
-                              : t("settings.personal.all"),
-                          ])}
-                          onChange={(v) => range(Number(v))}
-                        />
-                      )}
-                    </div>
-                    {privacy}
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => open()}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        save({ action: "automatic", enabled: true })
+                      }
+                    >
+                      {t("settings.personal.on")}
+                    </Button>
                   </>
-                ))}
-              {step === "review" && (
-                <>
-                  <p>
-                    {merge
-                      ? t("settings.personal.checked", {
-                          count: sample,
-                          tokens,
-                        })
-                      : t("settings.personal.sample", {
-                          count: sample,
-                          tokens,
-                        })}
-                  </p>
-                  {!items.length &&
-                    (merge
-                      ? t("settings.personal.unique")
-                      : t("settings.personal.none"))}
-                  <div className="personal-suggestions">
-                    {items.map((e) => (
-                      <label
-                        className="personal-suggestion"
-                        data-slot="personal-suggestion"
-                        key={e.id}
-                      >
-                        <Checkbox
-                          checked={selected.includes(e.id)}
-                          onCheckedChange={(checked) =>
-                            choose(
-                              checked
-                                ? [...selected, e.id]
-                                : selected.filter((k) => k !== e.id),
-                            )
-                          }
-                        />
-                        <span>
-                          {e.replaces && (
-                            <span className="personal-replaced">
-                              {s.entries
-                                .filter((o) => e.replaces?.includes(o.id))
-                                .map((o) => (
-                                  <s key={o.id}>{o.text}</s>
-                                ))}
-                              <small>{t("settings.personal.into")}</small>
-                            </span>
-                          )}
-                          {e.text}
-                          {!merge && (
-                            <small className="personal-source">
-                              {source(e)}
-                            </small>
-                          )}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </>
-              )}
-              {step && warning}
-              <DialogFooter>
-                <Button
-                  variant="outline"
-                  disabled={busy && !organizing}
-                  onClick={() => (organizing ? cancelOrganize() : go())}
-                >
-                  {step === "review" && !items.length
-                    ? t("common.close")
-                    : t("common.cancel")}
-                </Button>
-                {step === "edit" && (
-                  <Button
-                    disabled={busy || !text.trim()}
-                    onClick={() =>
-                      save({ action: "put", id, text }, () => go())
-                    }
-                  >
-                    {t("common.save")}
-                  </Button>
-                )}
-                {(step === "clear" || step === "remove") && (
-                  <Button
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() =>
-                      save(
-                        step === "clear"
-                          ? { action: "clear" }
-                          : { action: "delete", id: id! },
-                        () => go(),
-                      )
-                    }
-                  >
-                    {t("common.delete")}
-                  </Button>
-                )}
-                {step === "history" &&
-                  (noModels ? (
-                    <Button onClick={() => open("models")}>
-                      {t("settings.personal.choose")}
-                    </Button>
-                  ) : (
-                    <Button disabled={busy} onClick={organize}>
-                      {busy
-                        ? t("settings.personal.busy")
-                        : t("settings.personal.start")}
-                    </Button>
-                  ))}
-                {step === "review" && !!items.length && (
-                  <Button
-                    disabled={busy || !selected.length}
-                    onClick={() =>
-                      save({ action: "accept", ids: selected }, () => go())
-                    }
-                  >
-                    {t("common.save")}
-                  </Button>
                 )}
               </DialogFooter>
-            </DialogContent>
-          </Dialog>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

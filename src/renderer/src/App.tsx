@@ -619,13 +619,6 @@ export function App() {
           }
           return;
         }
-        if (/^\/(memory|forget)(?:\s|$)/i.test(command)) {
-          if (!images.length && /^\/(memory|forget)$/i.test(command))
-            setText("");
-          setSettingsSection("personal");
-          setPage("settings");
-          return;
-        }
         const withoutMemory = /^\/temporary(?:\s|$)/i.test(command);
         if (withoutMemory && (current || !/^\/temporary\s+\S/i.test(command)))
           throw Error(t("settings.personal.newOnly"));

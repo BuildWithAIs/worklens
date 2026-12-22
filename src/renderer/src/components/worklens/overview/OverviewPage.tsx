@@ -1,3 +1,4 @@
+import { backgroundModel } from "../../../../../shared/contracts";
 import {
   useCallback,
   useEffect,
@@ -813,9 +814,7 @@ function SummaryCard({
 }) {
   const { t } = useAppTranslation();
   const result = view.state?.summary;
-  const hasModels = !!(
-    settings.backgroundModels ?? settings.reportSummary?.models
-  )?.length;
+  const hasModels = !!backgroundModel(settings);
   const summaryModel = result
     ? modelName(result.model.provider, result.model.model)
     : "";

@@ -283,66 +283,63 @@ export class ReportSummaries {
   generate(
     digests: readonly SessionDigest[],
     request: ReportSummaryRequest,
-    models: readonly ReportSummaryModel[],
+    choice: ReportSummaryModel | undefined,
   ): Promise<ReportSummaryState> {
     // One request at a time, so two clicks never pay for two summaries.
     const result = this.tail.then(async () => {
-      if (!models.length) throw new Error("REPORT_SUMMARY_NO_MODELS");
+      if (!choice) throw new Error("REPORT_SUMMARY_NO_MODELS");
       const input = summaryInput(digests, request, this.redact);
       if (!input.conversations) throw new Error("REPORT_SUMMARY_EMPTY");
-      let failure = "REPORT_SUMMARY_FAILED";
-      for (const choice of models) {
-        const model = this.runtime.getModel(choice.provider, choice.model);
-        if (!model) continue;
-        const thinking =
-          choice.thinking && choice.thinking !== "off"
-            ? choice.thinking
-            : undefined;
-        try {
-          const reply = await this.runtime.completeSimple(
-            model,
-            {
-              systemPrompt: summaryPrompt(request.language),
-              messages: [
-                { role: "user", content: input.text, timestamp: Date.now() },
-              ],
-            },
-            {
-              // Thinking needs room before the JSON reply.
-              maxTokens: thinking ? 8000 : 1600,
-              signal: AbortSignal.timeout(thinking ? 180_000 : 90_000),
-              ...(thinking ? { reasoning: thinking } : {}),
-            },
-          );
-          if (reply.stopReason === "error" || reply.stopReason === "aborted")
-            throw new Error("REPORT_SUMMARY_FAILED");
-          const text = reply.content
-            .map((part) => (part.type === "text" ? part.text : ""))
-            .join("");
-          const summary: ReportSummary = {
-            start: request.start,
-            end: request.end,
-            ...parseSummaryReply(text, input.refs),
-            model: choice,
-            usage: normalizeTokenUsage(reply.usage, model),
-            generatedAt: new Date().toISOString(),
-            fingerprint: input.fingerprint,
-          };
-          await this.save(request, summary);
-          return {
-            summary,
-            stale: false,
-            conversations: input.conversations,
-          };
-        } catch (error) {
-          // The next model may still answer; keep only a known reason.
-          failure =
-            error instanceof Error && error.message === "REPORT_SUMMARY_INVALID"
-              ? "REPORT_SUMMARY_INVALID"
-              : "REPORT_SUMMARY_FAILED";
-        }
+      const model = this.runtime.getModel(choice.provider, choice.model);
+      if (!model) throw new Error("REPORT_SUMMARY_FAILED");
+      const thinking =
+        choice.thinking && choice.thinking !== "off"
+          ? choice.thinking
+          : undefined;
+      try {
+        const reply = await this.runtime.completeSimple(
+          model,
+          {
+            systemPrompt: summaryPrompt(request.language),
+            messages: [
+              { role: "user", content: input.text, timestamp: Date.now() },
+            ],
+          },
+          {
+            // Thinking needs room before the JSON reply.
+            maxTokens: thinking ? 8000 : 1600,
+            signal: AbortSignal.timeout(thinking ? 180_000 : 90_000),
+            ...(thinking ? { reasoning: thinking } : {}),
+          },
+        );
+        if (reply.stopReason === "error" || reply.stopReason === "aborted")
+          throw new Error("REPORT_SUMMARY_FAILED");
+        const text = reply.content
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .join("");
+        const summary: ReportSummary = {
+          start: request.start,
+          end: request.end,
+          ...parseSummaryReply(text, input.refs),
+          model: choice,
+          usage: normalizeTokenUsage(reply.usage, model),
+          generatedAt: new Date().toISOString(),
+          fingerprint: input.fingerprint,
+        };
+        await this.save(request, summary);
+        return {
+          summary,
+          stale: false,
+          conversations: input.conversations,
+        };
+      } catch (error) {
+        // Keep only a known reason.
+        throw new Error(
+          error instanceof Error && error.message === "REPORT_SUMMARY_INVALID"
+            ? "REPORT_SUMMARY_INVALID"
+            : "REPORT_SUMMARY_FAILED",
+        );
       }
-      throw new Error(failure);
     });
     this.tail = result.catch(() => {});
     return result;

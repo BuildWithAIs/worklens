@@ -124,6 +124,29 @@ export function formatAgo(iso: string, now: Date, locale: string) {
 }
 
 /**
+ * Time since `then` in whole units: "23 hr. ago", "2 days ago". Undefined
+ * within the first minute. Unlike formatAgo, days are 24 hours long.
+ */
+export function formatElapsed(then: number, now: number, locale: string) {
+  const minutes = Math.floor((now - then) / 6e4);
+  if (minutes < 1) return undefined;
+  const [size, unit] = (
+    [
+      [525600, "year"],
+      [43200, "month"],
+      [10080, "week"],
+      [1440, "day"],
+      [60, "hour"],
+      [1, "minute"],
+    ] as const
+  ).find(([size]) => minutes >= size)!;
+  return new Intl.RelativeTimeFormat(locale, { style: "short" }).format(
+    -Math.floor(minutes / size),
+    unit,
+  );
+}
+
+/**
  * Evenly spaced axis ticks from 0 that cover max with a round step. Tokens
  * are whole, so the step is too: a fractional one would print rounded,
  * repeated or wrong labels.

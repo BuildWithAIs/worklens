@@ -441,7 +441,6 @@ export function SettingsPage({
             )}
             {section === "personal" && (
               <PersonalizationSettings
-                conversations={data.conversations}
                 settings={data.settings}
                 providers={data.providers}
                 models={() => setSection("models")}

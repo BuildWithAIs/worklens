@@ -369,3 +369,29 @@ test("the caret can't land inside a skill chip in the draft", async ({
   await expect(input).toHaveValue("/skill:brave-search");
   await expect(chip).toHaveCount(0);
 });
+
+test("/remember saves a typed memory without asking a model", async ({
+  page,
+}) => {
+  await mockWorklens(page);
+  await page.addInitScript(() => {
+    const invoke = window.worklens.invoke;
+    window.saved = [];
+    window.worklens.invoke = async (name, input) => {
+      if (name === "personal") return { revision: 3 };
+      if (name === "changeMemory") return void window.saved.push(input);
+      return invoke(name, input);
+    };
+  });
+  await page.goto("/");
+  const input = page.locator(".aui-composer-input");
+  await input.fill("/remember Prefers tables");
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(await page.evaluate(() => window.saved)).toEqual([
+    { revision: 3, change: { action: "put", text: "Prefers tables" } },
+  ]);
+  expect(
+    await page.evaluate(() => window.calls.filter((c) => c.name === "send")),
+  ).toHaveLength(0);
+});

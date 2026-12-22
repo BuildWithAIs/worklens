@@ -253,12 +253,12 @@ export class AgentService {
     private jevConsent?: JevConsent,
     private mcp?: McpService,
     private codemodeEnabled: () => boolean = () => true,
-    backgroundModels: () => ReportSummaryModel[] = () => [],
+    backgroundModel: () => ReportSummaryModel | undefined = () => undefined,
   ) {
     this.memory = new PersonalMemoryService(
       paths.userData,
       modelRuntime,
-      backgroundModels,
+      backgroundModel,
       redact,
       async () =>
         (await this.overviewIndex.read(this.paths, this.lookupModel)).digests,
@@ -706,14 +706,14 @@ export class AgentService {
   }
   async generateReportSummary(
     request: ReportSummaryRequest,
-    models: readonly ReportSummaryModel[],
+    model: ReportSummaryModel | undefined,
   ) {
     const { digests } = await this.overviewIndex.read(
       this.paths,
       this.lookupModel,
     );
     return redactStrings(
-      await this.reportSummaries().generate(digests, request, models),
+      await this.reportSummaries().generate(digests, request, model),
       this.redact,
     );
   }
@@ -1113,8 +1113,8 @@ export class AgentService {
         {
           mcp: this.mcp,
           codemode: this.codemodeEnabled(),
-          personalization: (prompt) =>
-            this.memory.context(prompt, runtime.manager.getSessionId()),
+          personalization: () =>
+            this.memory.context(runtime.manager.getSessionId()),
           redact: this.redact,
         },
       );

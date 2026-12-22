@@ -633,8 +633,16 @@ body:has(.settings-disconnect-dialog[data-open])
 }
 .chat-model-picker {
   width: min(280px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  max-height: var(--available-height);
   padding: 0;
   overflow: hidden;
+}
+.chat-model-picker > div:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 .chat-model-trigger {
   color: var(--muted);

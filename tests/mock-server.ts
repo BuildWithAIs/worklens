@@ -7,7 +7,7 @@ export async function mockServer(
     /** Reported prompt size, e.g. to cross the compaction threshold. */
     promptTokens?: number;
     /** A fixed answer instead of echoing very long prompts back. */
-    reply?: string;
+    reply?: string | ((body: unknown) => string);
     /** Delay before each response, like a model that takes time to answer. */
     delayMs?: number;
     /** Keep issuing the requested tool until the client stops the run. */
@@ -74,7 +74,9 @@ export async function mockServer(
       chunk({}, "tool_calls");
     } else {
       const answer = options.reply
-        ? options.reply
+        ? typeof options.reply === "string"
+          ? options.reply
+          : options.reply(requests.at(-1))
         : userText === "Reply with OK only."
           ? "OK"
           : `已完成：${toolResult ? toolResult.content : userText}`;

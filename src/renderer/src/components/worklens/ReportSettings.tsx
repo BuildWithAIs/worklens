@@ -1,13 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -15,19 +8,13 @@ import { Hint } from "@/components/ui/tooltip";
 import { useAppTranslation } from "@/i18n";
 import "./background-models.css";
 import { ModelMenu } from "./ModelMenu";
-import { ProviderIcon } from "./ProviderIcon";
 import { settingsFailure } from "./settings-notification";
+import { backgroundModel } from "../../../../shared/contracts";
 import type {
   ProviderInfo,
   ReportSummaryModel,
   Settings,
-  Thinking,
 } from "../../../../shared/contracts";
-
-// One model runs; the second is a fallback, tried only if the first fails.
-const MAX_MODELS = 2;
-const keyOf = (model: ReportSummaryModel) =>
-  `${model.provider}\u0000${model.model}`;
 
 /** Turning summaries on starts from the chat's default model, when usable. */
 export function initialSummaryModels(
@@ -43,251 +30,137 @@ export function initialSummaryModels(
     : [];
 }
 
-/** Whether to summarize with AI, and the models to use, in order. */
-export function BackgroundModels({
-  modelsOnly = false,
-  settings,
-  providers,
-  save,
-  onManageModels,
-}: {
-  modelsOnly?: boolean;
+/** Saves a settings change and reports a failure. */
+function useSave(save: (patch: Partial<Settings>) => Promise<void>) {
+  const { t, language } = useAppTranslation();
+  const [pending, setPending] = useState(false);
+  return {
+    pending,
+    change: async (patch: Partial<Settings>) => {
+      setPending(true);
+      try {
+        await save(patch);
+      } catch (error) {
+        toast.add(
+          settingsFailure(
+            t("settings.report.saveFailed"),
+            String(error),
+            language,
+            false,
+            t("settingsFeedback.unknown"),
+          ),
+        );
+      } finally {
+        setPending(false);
+      }
+    },
+  };
+}
+
+interface ModelSettings {
   settings: Settings;
   providers: ProviderInfo[];
   save: (patch: Partial<Settings>) => Promise<void>;
   onManageModels: () => void;
-}) {
-  const { t, language } = useAppTranslation();
-  const saved = useMemo(
-    () => ({
-      enabled: settings.reportSummary?.enabled ?? false,
-      models: settings.backgroundModels ?? settings.reportSummary?.models ?? [],
-    }),
-    [settings.reportSummary, settings.backgroundModels],
-  );
-  const [value, setValue] = useState(saved);
-  const [pending, setPending] = useState(false);
-  const saving = useRef(false);
-  useEffect(() => setValue(saved), [saved]);
-  const data = useMemo(() => ({ settings, providers }), [settings, providers]);
+}
 
-  async function change(next: typeof value) {
-    if (saving.current) return;
-    saving.current = true;
-    setPending(true);
-    setValue(next);
-    try {
-      await save(
-        modelsOnly
-          ? { backgroundModels: next.models }
-          : { reportSummary: next, backgroundModels: next.models },
-      );
-    } catch (error) {
-      setValue(saved);
-      toast.add(
-        settingsFailure(
-          t("settings.report.saveFailed"),
-          String(error),
-          language,
-          false,
-          t("settingsFeedback.unknown"),
-        ),
-      );
-    } finally {
-      saving.current = false;
-      setPending(false);
-    }
-  }
-  const move = (index: number, by: number) => {
-    const models = [...value.models];
-    const [item] = models.splice(index, 1);
-    models.splice(index + by, 0, item);
-    void change({ ...value, models });
-  };
-  const setThinking = (index: number, thinking: Thinking) =>
-    void change({
-      ...value,
-      models: value.models.map((item, i) =>
-        i === index ? { ...item, thinking } : item,
-      ),
-    });
-
+/** Chooses, or clears, the one model that Insights and Memory use. */
+export function BackgroundModel({
+  settings,
+  providers,
+  save,
+  onManageModels,
+}: ModelSettings) {
+  const { t } = useAppTranslation();
+  const { pending, change } = useSave(save);
+  const model = backgroundModel(settings);
+  const root = useRef<HTMLDivElement>(null);
+  const cleared = useRef(false);
+  // The clear button goes away with the model; keep the focus in the row.
+  useEffect(() => {
+    if (pending || !cleared.current) return;
+    cleared.current = false;
+    root.current?.querySelector("button")?.focus();
+  }, [pending]);
   return (
-    <div className="report-settings">
-      {!modelsOnly && (
-        <div className="report-settings-row">
-          <span className="report-settings-copy">
-            <FieldLabel
-              htmlFor="report-summary-enabled"
-              className="font-normal"
-            >
-              {t("settings.report.enable")}
-            </FieldLabel>
-            <span id="report-summary-hint">
-              {t("settings.report.enableHint")}
-            </span>
-          </span>
-          <Switch
-            id="report-summary-enabled"
-            aria-describedby="report-summary-hint"
-            aria-busy={pending}
-            checked={value.enabled}
+    <div ref={root} className="background-model">
+      <ModelMenu
+        data={{ settings, providers }}
+        value={model && { ...model, thinking: model.thinking ?? "off" }}
+        disabled={pending}
+        addLabel={t("models.chooseModel")}
+        anchor={root}
+        onChange={(next) => void change({ backgroundModels: [next] })}
+        onManage={onManageModels}
+      />
+      {model && (
+        <Hint content={t("models.clear")}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="background-model-clear"
             disabled={pending}
-            onCheckedChange={(enabled) =>
-              void change({
-                enabled,
-                models:
-                  enabled && !value.models.length
-                    ? initialSummaryModels(settings, providers)
-                    : value.models,
-              })
-            }
-          />
-        </div>
-      )}
-      {(modelsOnly || value.enabled) && (
-        <div className="report-settings-models">
-          <div className="report-settings-copy report-settings-heading">
-            <div>{t("settings.report.models")}</div>
-            <span>{t("settings.report.modelsHint")}</span>
-          </div>
-          <ol>
-            {value.models.map((model, index) => (
-              <li key={keyOf(model)}>
-                <span className="report-settings-index">{index + 1}</span>
-                <SummaryModel
-                  model={model}
-                  providers={providers}
-                  disabled={pending}
-                  onThinking={(thinking) => setThinking(index, thinking)}
-                />
-                <span className="report-settings-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={pending || index === 0}
-                    aria-label={t("settings.report.moveUp", {
-                      model: model.model,
-                    })}
-                    onClick={() => move(index, -1)}
-                  >
-                    <ArrowUp />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={pending || index === value.models.length - 1}
-                    aria-label={t("settings.report.moveDown", {
-                      model: model.model,
-                    })}
-                    onClick={() => move(index, 1)}
-                  >
-                    <ArrowDown />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={pending}
-                    aria-label={t("settings.report.remove", {
-                      model: model.model,
-                    })}
-                    onClick={() =>
-                      void change({
-                        ...value,
-                        models: value.models.filter((_, i) => i !== index),
-                      })
-                    }
-                  >
-                    <X />
-                  </Button>
-                </span>
-              </li>
-            ))}
-          </ol>
-          {value.models.length < MAX_MODELS && (
-            <div className="report-settings-add">
-              <ModelMenu
-                data={data}
-                disabled={pending}
-                addLabel={t("settings.report.addModel")}
-                onChange={(next) => {
-                  if (value.models.some((item) => keyOf(item) === keyOf(next)))
-                    return;
-                  void change({ ...value, models: [...value.models, next] });
-                }}
-                onManage={onManageModels}
-              />
-            </div>
-          )}
-        </div>
+            aria-label={t("models.clear")}
+            onClick={() => {
+              cleared.current = true;
+              void change({ backgroundModels: [] });
+            }}
+          >
+            <X />
+          </Button>
+        </Hint>
       )}
     </div>
   );
 }
 
-/**
- * A chosen model is fixed in its row; only its thinking level changes here.
- * Another model is added below.
- */
-function SummaryModel({
-  model,
-  providers,
-  disabled,
-  onThinking,
-}: {
-  model: ReportSummaryModel;
-  providers: ProviderInfo[];
-  disabled: boolean;
-  onThinking: (thinking: Thinking) => void;
-}) {
+/** Whether to summarize with AI, and the model to use. */
+export function ReportSettings(props: ModelSettings) {
+  const { settings, providers, save } = props;
   const { t } = useAppTranslation();
-  const provider = providers.find((item) => item.id === model.provider);
-  const info = provider?.models.find((item) => item.id === model.model);
-  const name = info?.name ?? model.model;
-  const thinking = model.thinking ?? "off";
+  const { pending, change } = useSave(save);
+  const enabled = settings.reportSummary?.enabled ?? false;
+  const turn = (enabled: boolean) => {
+    const model = backgroundModel(settings);
+    const models = model
+      ? [model]
+      : enabled
+        ? initialSummaryModels(settings, providers)
+        : [];
+    void change({
+      reportSummary: { enabled, models },
+      backgroundModels: models,
+    });
+  };
   return (
-    <span className="report-settings-model">
-      <ProviderIcon provider={model.provider} />
-      <Hint content={name} truncatedOnly>
-        <span className="truncate" tabIndex={0}>
-          {name}
+    <div className="report-settings">
+      <div className="report-settings-row">
+        <span className="report-settings-copy">
+          <FieldLabel htmlFor="report-summary-enabled" className="font-normal">
+            {t("settings.report.enable")}
+          </FieldLabel>
+          <span id="report-summary-hint">
+            {t("settings.report.enableHint")}
+          </span>
         </span>
-      </Hint>
-      <span className="report-settings-provider truncate">
-        {info?.available
-          ? (provider?.name ?? model.provider)
-          : t("common.unavailable")}
-      </span>
-      {info?.available && info.levels.length > 1 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                className="report-settings-thinking"
-                disabled={disabled}
-                aria-label={t("settings.report.thinking", { model: name })}
-              />
-            }
-          >
-            {t(`models.levels.${thinking}`)}
-            <ChevronDown />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto">
-            <DropdownMenuRadioGroup
-              value={thinking}
-              onValueChange={(next) => onThinking(next as Thinking)}
-            >
-              {info.levels.map((level) => (
-                <DropdownMenuRadioItem key={level} value={level}>
-                  {t(`models.levels.${level}`)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Switch
+          id="report-summary-enabled"
+          aria-describedby="report-summary-hint"
+          aria-busy={pending}
+          checked={enabled}
+          disabled={pending}
+          onCheckedChange={turn}
+        />
+      </div>
+      {enabled && (
+        <div className="report-settings-row report-settings-model">
+          <span className="report-settings-copy">
+            <div>{t("settings.report.model")}</div>
+            <span>{t("settings.report.modelHint")}</span>
+          </span>
+          <BackgroundModel {...props} />
+        </div>
       )}
-    </span>
+    </div>
   );
 }
