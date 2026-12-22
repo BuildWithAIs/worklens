@@ -1,3 +1,4 @@
+import { compareModels } from "../../../../shared/model-catalog";
 import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Radio } from "@base-ui/react/radio";
@@ -82,15 +83,17 @@ export function ModelMenu({
   const groups = data.providers
     .map((p) => ({
       ...p,
-      models: p.models.filter(
-        (m) =>
-          m.available &&
-          (!hidden.has(p.id + "/" + m.id) ||
-            (value?.provider === p.id && value.model === m.id)) &&
-          (p.name + " " + m.name + " " + m.id)
-            .toLowerCase()
-            .includes(query.trim().toLowerCase()),
-      ),
+      models: p.models
+        .filter(
+          (m) =>
+            m.available &&
+            (!hidden.has(p.id + "/" + m.id) ||
+              (value?.provider === p.id && value.model === m.id)) &&
+            (p.name + " " + m.name + " " + m.id)
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+        )
+        .sort(compareModels),
     }))
     .filter((p) => p.models.length);
   return (

@@ -187,6 +187,7 @@ export const schemas = {
   modelSelection: z
     .object({
       provider: z.string().min(1).max(200),
+      seen: z.array(z.string().min(1).max(400)).max(10000).optional(),
       reviewed: z.array(z.string().min(1).max(400)).max(10000),
       selected: z.array(z.string().min(1).max(400)).max(10000),
     })

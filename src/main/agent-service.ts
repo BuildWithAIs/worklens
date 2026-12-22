@@ -1725,7 +1725,9 @@ export class AgentService {
             if (active.cancelled) return;
             await session.prompt(prompt, {
               preflightResult: () => {
-                if (active.cancelled) throw new Error("Run cancelled");
+                // Throwing here strands Pi in its starting state. Abort the
+                // newly created run if cancellation arrived during preflight.
+                if (active.cancelled) void session.abort();
               },
               expandPromptTemplates: !!skillCommand,
               images: images.map((image) => ({

@@ -1,3 +1,4 @@
+import { compareModels, newModelLifetime } from "../src/shared/model-catalog";
 import { expect, test } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -137,4 +138,50 @@ test("selection IPC rejects unknown models and invalid payloads", () => {
       extra: true,
     }).success,
   ).toBe(false);
+});
+
+test("seen badges and seven-day expiry are independent of model selection", () => {
+  const baseline = discover(initial(), ["a"]);
+  const models = [provider(["a", "b", "c"])];
+  const state = { ...baseline, ...discoverModels(baseline, models, 100) };
+  const next = {
+    ...state,
+    ...selectModels(state, {
+      provider: "router",
+      reviewed: [],
+      selected: [],
+      seen: ["b"],
+    }),
+  };
+  expect(next.hiddenModels).toEqual(state.hiddenModels);
+  expect(next.modelCatalogs?.router.new).toEqual(["c"]);
+  expect(discoverModels(next, models, 99 + newModelLifetime)).toBeUndefined();
+  expect(
+    discoverModels(next, models, 100 + newModelLifetime)?.modelCatalogs?.router
+      .new,
+  ).toEqual([]);
+});
+
+test("model families and variants sort alphabetically with newest versions first", () => {
+  const models = [
+    "GPT-6.10",
+    "Grok 9",
+    "GPT-6.2 Sol",
+    "GPT-6.1",
+    "GPT-6.3",
+    "GPT-6.2 Astra",
+    "GPT-6",
+  ].map((name) => ({
+    id: name,
+    name,
+  }));
+  expect(models.sort(compareModels).map((m) => m.name)).toEqual([
+    "GPT-6.10",
+    "GPT-6.3",
+    "GPT-6.2 Astra",
+    "GPT-6.2 Sol",
+    "GPT-6.1",
+    "GPT-6",
+    "Grok 9",
+  ]);
 });

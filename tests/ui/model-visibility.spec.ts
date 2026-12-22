@@ -349,7 +349,7 @@ test("failed save retains draft, leaves current choices unchanged, and can retry
   expect(await hidden(page)).toEqual(["deepseek/pro"]);
 });
 
-test("New badges survive cancel and restart, clear on save, and do not select models", async ({
+test("Viewed badges clear on Escape across restart without selecting models", async ({
   page,
 }) => {
   await mockWorklens(page, {
@@ -368,11 +368,20 @@ test("New badges survive cancel and restart, clear on save, and do not select mo
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("ui-fixture-settings") ?? "{}")
+            .modelCatalogs?.deepseek?.new,
+      ),
+    )
+    .toEqual([]);
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Models", exact: true }).click();
   dialog = await manage(page);
-  await expect(dialog.getByText("New", { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText("New", { exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   dialog = await manage(page);
@@ -400,7 +409,7 @@ test("filtered models leave keyboard navigation and clearing search preserves dr
   await expect(first).not.toBeChecked();
   await page.keyboard.press("Tab");
   await expect(
-    dialog.getByRole("checkbox", { name: "Catalog Beta 110", exact: true }),
+    dialog.getByRole("checkbox", { name: "Catalog Beta 119", exact: true }),
   ).toBeFocused();
   await dialog
     .getByRole("button", { name: "Clear search", exact: true })
@@ -430,7 +439,7 @@ for (const theme of ["light", "dark"]) {
       exact: true,
     });
     const checkbox = dialog.getByRole("checkbox", {
-      name: "Catalog Alpha 0",
+      name: "Catalog Alpha 59",
       exact: true,
     });
     await checkbox.focus();
@@ -440,7 +449,7 @@ for (const theme of ["light", "dark"]) {
     await expect(dialog.getByRole("status")).toHaveText("119 / 120 selected");
     await page.keyboard.press("Tab");
     await expect(
-      dialog.getByRole("checkbox", { name: "Catalog Alpha 1", exact: true }),
+      dialog.getByRole("checkbox", { name: "Catalog Alpha 58", exact: true }),
     ).toBeFocused();
     await checkbox.focus();
     await page.keyboard.press("Space");
@@ -480,3 +489,32 @@ for (const theme of ["light", "dark"]) {
     await expect(trigger).toBeFocused();
   });
 }
+
+test("only visible rows lose New on cancel, and versions sort numerically", async ({
+  page,
+}) => {
+  const ids = Array.from({ length: 120 }, (_, i) => "model-" + i);
+  await mockWorklens(page, {
+    largeModelCatalog: true,
+    initialSettings: {
+      modelCatalogs: { deepseek: { known: ids, new: ids } },
+      hiddenModels: ids.map((id) => "deepseek/" + id),
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const dialog = await manage(page);
+  const rows = dialog.locator(".settings-model-option");
+  await expect(rows.nth(2)).toContainText("Catalog Alpha 57");
+  await expect(rows.first().getByText("New", { exact: true })).toBeInViewport();
+  await expect(rows.last()).not.toBeInViewport();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const state = await page.evaluate(
+    async () => (await window.worklens.invoke("bootstrap", undefined)).settings,
+  );
+  expect(state.modelCatalogs?.deepseek.new).not.toContain("model-59");
+  expect(state.modelCatalogs?.deepseek.new).toContain("model-119");
+  expect(state.hiddenModels).toHaveLength(120);
+});

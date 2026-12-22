@@ -242,7 +242,7 @@ export async function mockWorklens(page, options = {}) {
           data.settings.hiddenModels = [...hidden];
           const catalog = data.settings.modelCatalogs[input.provider];
           catalog.new = catalog.new.filter(
-            (id) => !input.reviewed.includes(id),
+            (id) => !(input.seen ?? input.reviewed).includes(id),
           );
           localStorage.setItem(
             "ui-fixture-settings",

@@ -20,7 +20,7 @@ import {
   redactStrings,
 } from "./storage";
 import { AgentService } from "./agent-service";
-import { ProviderService } from "./providers";
+import { ProviderService, registerAzureCompatibility } from "./providers";
 import { schemas, externalUrl } from "./validation";
 import { binaryRequests, requestHandlers } from "./ipc";
 import type { ChatEvent, Requests } from "../shared/contracts";
@@ -145,8 +145,11 @@ else {
         modelsPath: null,
         modelsStore: new ModelCache(join(paths.userData, "model-cache")),
         allowModelNetwork: false,
+        refreshOnCreate: false,
         modelRefreshTimeoutMs: 15000,
       });
+      registerAzureCompatibility(runtime);
+      await runtime.refresh({ allowNetwork: false });
       const broadcast = (channel: string, event: unknown) => {
         if (window && !window.isDestroyed())
           window.webContents.send(channel, event);

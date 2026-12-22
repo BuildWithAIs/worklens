@@ -1,3 +1,4 @@
+import { newModelLifetime } from "../shared/model-catalog";
 import type { ProviderInfo, Requests, Settings } from "../shared/contracts";
 
 // Seed an existing installation without changing its visibility choices. Only
@@ -5,6 +6,7 @@ import type { ProviderInfo, Requests, Settings } from "../shared/contracts";
 export function discoverModels(
   settings: Settings,
   providers: ProviderInfo[],
+  now = Date.now(),
 ): Partial<Settings> | undefined {
   const catalogs = { ...settings.modelCatalogs };
   const hidden = new Set(settings.hiddenModels ?? []);
@@ -16,7 +18,19 @@ export function discoverModels(
     const added = provider.models
       .map((model) => model.id)
       .filter((id) => !known.has(id));
-    if (previous && !added.length) continue;
+    // Older installations recorded IDs without dates. Start their week once.
+    const dates = new Map(Object.entries(previous?.discoveredAt ?? {}));
+    const pending = previous?.new ?? [];
+    const fresh = pending.filter(
+      (id) => now - (dates.get(id) ?? now) < newModelLifetime,
+    );
+    if (
+      previous &&
+      !added.length &&
+      pending.length === fresh.length &&
+      fresh.every((id) => dates.has(id))
+    )
+      continue;
     // An empty initial response is not a successful first catalog.
     if (!previous && !provider.models.length) continue;
     changed = true;
@@ -24,9 +38,13 @@ export function discoverModels(
       known.add(id);
       if (previous) hidden.add(`${provider.id}/${id}`);
     }
+    const unseen = previous ? [...new Set([...fresh, ...added])] : [];
     catalogs[provider.id] = {
       known: [...known],
-      new: previous ? [...new Set([...previous.new, ...added])] : [],
+      new: unseen,
+      discoveredAt: unseen.length
+        ? Object.fromEntries(unseen.map((id) => [id, dates.get(id) ?? now]))
+        : undefined,
     };
   }
   return changed
@@ -48,6 +66,9 @@ export function selectModels(
   ) {
     throw new Error("Unknown model selection");
   }
+  const seen = new Set(input.seen ?? input.reviewed);
+  if ([...seen].some((id) => !known.has(id)))
+    throw new Error("Unknown model selection");
   const selected = new Set(input.selected);
   const hidden = new Set(settings.hiddenModels ?? []);
   for (const id of reviewed) {
@@ -60,7 +81,12 @@ export function selectModels(
       ...settings.modelCatalogs,
       [input.provider]: {
         ...catalog,
-        new: catalog.new.filter((id) => !reviewed.has(id)),
+        new: catalog.new.filter((id) => !seen.has(id)),
+        discoveredAt: Object.fromEntries(
+          Object.entries(catalog.discoveredAt ?? {}).filter(
+            ([id]) => !seen.has(id),
+          ),
+        ),
       },
     },
   };

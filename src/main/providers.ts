@@ -8,6 +8,26 @@ import { randomUUID } from "node:crypto";
 import type { AuthStep, ProviderInfo, Selection } from "../shared/contracts";
 import type { SecureCredentials } from "./storage";
 
+// WorkLens stores this ID in encrypted credentials, chat history and model
+// preferences. Pi 1.x renamed the provider to azure.
+const azureId = "azure-openai-responses";
+
+export function registerAzureCompatibility(runtime: ModelRuntime) {
+  const azure = runtime.getProvider("azure");
+  if (!azure || runtime.getProvider(azureId)) return;
+  const getModels = () =>
+    azure.getModels().map((model) => ({ ...model, provider: azureId }));
+  // Only the WorkLens ID should restore or refresh this shared catalog.
+  runtime.registerNativeProvider({ ...azure, refreshModels: undefined });
+  runtime.registerNativeProvider({
+    ...azure,
+    id: azureId,
+    name: "Azure OpenAI Responses",
+    getModels,
+    getAllModels: getModels,
+  });
+}
+
 export class ProviderService {
   private connections = new Map<
     string,
@@ -38,7 +58,11 @@ export class ProviderService {
     return Promise.all(
       this.runtime
         .getProviders()
-        .filter((provider) => this.runtime.getModels(provider.id).length > 0)
+        .filter(
+          (provider) =>
+            provider.id !== "azure" &&
+            this.runtime.getModels(provider.id).length > 0,
+        )
         .map(async (provider) => {
           const credential = await this.credentials.read(provider.id);
           return {
@@ -89,11 +113,31 @@ export class ProviderService {
     );
   }
   async refreshModels(provider: string) {
-    if (!this.runtime.getProvider(provider)) throw new Error("未知供应商");
+    const entry = this.runtime.getProvider(provider);
+    if (!entry) throw new Error("未知供应商");
+    const signal = AbortSignal.timeout(15000);
+    const oauth = entry.auth.oauth;
+    // Pi refreshes the public catalog independently of the account picker.
+    // Refresh under the credential lock so logout cannot restore a stale login.
+    if (provider === "github-copilot" && oauth) {
+      try {
+        await this.credentials.modify(
+          provider,
+          async (current) =>
+            current?.type === "oauth"
+              ? oauth.refresh(current, signal)
+              : undefined,
+          { signal },
+        );
+      } catch {
+        throw new Error("模型目录刷新未完成，已保留缓存目录，请稍后重试");
+      }
+    }
     const result = await this.runtime.refresh({
       providers: [provider],
       allowNetwork: true,
-      signal: AbortSignal.timeout(15000),
+      force: true,
+      signal,
     });
     if (result.errors.size || result.aborted)
       throw new Error("模型目录刷新未完成，已保留缓存目录，请稍后重试");
@@ -235,7 +279,7 @@ export class ProviderService {
       AZURE_OPENAI_API_VERSION: input.apiVersion,
       AZURE_OPENAI_DEPLOYMENT_NAME_MAP: input.deployments,
     };
-    await this.credentials.modify("azure-openai-responses", async (current) => {
+    await this.credentials.modify(azureId, async (current) => {
       if (current?.type === "oauth")
         throw new Error("Azure 配置需要接口密钥认证");
       return { ...current, type: "api_key", env: { ...current?.env, ...env } };

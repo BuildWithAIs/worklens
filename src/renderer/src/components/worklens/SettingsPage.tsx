@@ -1,3 +1,4 @@
+import { compareModels } from "../../../../shared/model-catalog";
 import { PersonalizationSettings } from "./PersonalizationSettings";
 import { UserRound } from "lucide-react";
 import { settingsFailure } from "./settings-notification";
@@ -227,15 +228,17 @@ export function SettingsPage({
       selectedCount: p.models.filter(
         (m) => !hiddenModels.has(p.id + "/" + m.id),
       ).length,
-      models: p.models.filter(
-        (m) =>
-          !hiddenModels.has(p.id + "/" + m.id) &&
-          (modelCapability !== "thinking" || m.reasoning) &&
-          (modelCapability !== "vision" || m.image) &&
-          (p.name + " " + m.name + " " + m.id)
-            .toLowerCase()
-            .includes(modelSearch),
-      ),
+      models: p.models
+        .filter(
+          (m) =>
+            !hiddenModels.has(p.id + "/" + m.id) &&
+            (modelCapability !== "thinking" || m.reasoning) &&
+            (modelCapability !== "vision" || m.image) &&
+            (p.name + " " + m.name + " " + m.id)
+              .toLowerCase()
+              .includes(modelSearch),
+        )
+        .sort(compareModels),
     }))
     .filter(
       (p) =>
@@ -916,7 +919,22 @@ export function SettingsPage({
               }),
             )
           }
-          onClose={() => setManageModels(undefined)}
+          onClose={async (seen) => {
+            try {
+              if (!seen.length) return;
+              await api.invoke("modelSelection", {
+                provider: manageModels.id,
+                reviewed: [],
+                selected: [],
+                seen,
+              });
+              await refresh();
+            } catch (error) {
+              onError(systemText(String(error), language));
+            } finally {
+              setManageModels(undefined);
+            }
+          }}
           onSaved={async () => {
             await refresh();
             setManageModels(undefined);
