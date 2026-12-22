@@ -454,6 +454,8 @@ for (const theme of ["light", "dark"]) {
     await page.keyboard.press("Escape");
     await expect(tiles.last()).toBeFocused();
     const message = page.locator('[data-slot="aui_user-message-root"]');
+    // At 390px the open sidebar leaves the scroll button over the message.
+    await page.setViewportSize({ width: 1280, height: 900 });
     await message.hover();
     await message
       .getByRole("button", {
