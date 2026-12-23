@@ -1,5 +1,12 @@
+import { compareModels } from "../../../../shared/model-catalog";
 import { ProviderIcon } from "./ProviderIcon";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@/components/ui/radio-group";
 import {
@@ -33,6 +40,9 @@ const levelKeys: Record<Thinking, `models.levels.${Thinking}`> = {
   xhigh: "models.levels.xhigh",
   max: "models.levels.max",
 };
+/** The picker at its tallest, with its gap and margin. */
+const FULL_HEIGHT = 390;
+
 export function ModelMenu({
   data,
   value,
@@ -41,6 +51,7 @@ export function ModelMenu({
   onManage,
   openRequest,
   addLabel,
+  anchor,
 }: {
   data: Pick<Bootstrap, "settings" | "providers">;
   value?: Selection;
@@ -50,14 +61,27 @@ export function ModelMenu({
   openRequest?: number;
   /** Without a value, the trigger adds a model instead of choosing one. */
   addLabel?: string;
+  /** What the picker lines up with, if the trigger's own edges move. */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useAppTranslation();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Decided once per opening, so choosing or searching never flips the picker.
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
+  const show = () => {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (rect) {
+      const below = window.innerHeight - rect.bottom;
+      setSide(below >= FULL_HEIGHT || below >= rect.top ? "bottom" : "top");
+    }
+    setOpen(true);
+  };
   const handledRequest = useRef(openRequest);
   useEffect(() => {
     if (openRequest === handledRequest.current) return;
     handledRequest.current = openRequest;
-    if (!disabled) setOpen(true);
+    if (!disabled) show();
   }, [openRequest, disabled]);
   const [query, setQuery] = useState("");
   const [showThinking, setShowThinking] = useState(false);
@@ -79,18 +103,21 @@ export function ModelMenu({
   const current = data.providers
     .find((p) => p.id === value?.provider)
     ?.models.find((m) => m.id === value?.model);
+  const adjustable = !!current?.available && current.levels.length > 1;
   const groups = data.providers
     .map((p) => ({
       ...p,
-      models: p.models.filter(
-        (m) =>
-          m.available &&
-          (!hidden.has(p.id + "/" + m.id) ||
-            (value?.provider === p.id && value.model === m.id)) &&
-          (p.name + " " + m.name + " " + m.id)
-            .toLowerCase()
-            .includes(query.trim().toLowerCase()),
-      ),
+      models: p.models
+        .filter(
+          (m) =>
+            m.available &&
+            (!hidden.has(p.id + "/" + m.id) ||
+              (value?.provider === p.id && value.model === m.id)) &&
+            (p.name + " " + m.name + " " + m.id)
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+        )
+        .sort(compareModels),
     }))
     .filter((p) => p.models.length);
   return (
@@ -98,14 +125,16 @@ export function ModelMenu({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) {
+          if (next) show();
+          else {
+            setOpen(false);
             setQuery("");
             setShowThinking(false);
           }
         }}
       >
         <PopoverTrigger
+          ref={trigger}
           render={
             <Button
               variant="ghost"
@@ -138,6 +167,9 @@ export function ModelMenu({
         </PopoverTrigger>
         <PopoverContent
           className="chat-model-picker"
+          side={side}
+          anchor={anchor}
+          collisionAvoidance={{ side: "none" }}
           onKeyDownCapture={(event) => {
             if (showThinking && event.key === "Escape") {
               event.preventDefault();
@@ -260,12 +292,7 @@ export function ModelMenu({
                                     ? "medium"
                                     : m.levels[0],
                           });
-                          // Keep the picker open so the user can choose reasoning
-                          // next; an added model sets its level in its own row.
-                          if (addLabel && !value) {
-                            setOpen(false);
-                            setQuery("");
-                          }
+                          // Keep the picker open so the user can choose reasoning next.
                         }}
                       >
                         <span>{m.name}</span>
@@ -285,7 +312,7 @@ export function ModelMenu({
                 </p>
               )}
             </div>
-            {current?.available && value && current.levels.length > 1 && (
+            {(adjustable || addLabel) && (
               <div className="chat-model-reasoning">
                 <Button
                   ref={thinkingTrigger}
@@ -293,11 +320,13 @@ export function ModelMenu({
                   className="chat-thinking-trigger"
                   aria-label={t("models.thinkingLevel")}
                   aria-expanded={showThinking}
+                  // Kept in place, so a first choice does not resize the picker.
+                  disabled={!adjustable}
                   onClick={() => setShowThinking(true)}
                 >
                   <span>{t("models.thinking")}</span>
                   <span className="chat-thinking-value">
-                    {t(levelKeys[value.thinking])}
+                    {adjustable && value && t(levelKeys[value.thinking])}
                   </span>
                   <ChevronRight data-icon="inline-end" />
                 </Button>

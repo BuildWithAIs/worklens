@@ -10,8 +10,9 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { useAppTranslation } from "@/i18n";
-import { initialSummaryModels, BackgroundModels } from "../ReportSettings";
+import { initialSummaryModels, ReportSettings } from "../ReportSettings";
 import { settingsFailure } from "../settings-notification";
+import { backgroundModel } from "../../../../../shared/contracts";
 import type { ProviderInfo, Settings } from "../../../../../shared/contracts";
 
 /**
@@ -52,14 +53,16 @@ export function ReportSetupDialog({
   };
   const turnOn = async () => {
     setPending(true);
+    const model = backgroundModel(settings);
+    const models = model ? [model] : initialSummaryModels(settings, providers);
     try {
       await save({
         reportSummary: {
           enabled: true,
-          models:
-            settings.backgroundModels ??
-            initialSummaryModels(settings, providers),
+          models,
         },
+        // A cleared choice would otherwise hide the model set here.
+        ...(settings.backgroundModels && { backgroundModels: models }),
       });
     } catch (error) {
       toast.add(
@@ -95,7 +98,7 @@ export function ReportSetupDialog({
         </DialogHeader>
         {!asking && (
           <div className="overview-setup-body">
-            <BackgroundModels
+            <ReportSettings
               settings={settings}
               providers={providers}
               save={save}

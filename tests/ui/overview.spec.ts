@@ -498,9 +498,8 @@ test("the first visit asks once, and turning summaries on starts with the chat m
     dialog.getByRole("heading", { name: "AI summary" }),
   ).toBeVisible();
   await expect(dialog.getByRole("switch")).toBeChecked();
-  await expect(dialog.locator(".report-settings-model")).toHaveCount(1);
   await expect(
-    dialog.locator(".report-settings-model > .truncate").first(),
+    dialog.locator(".report-settings-model .chat-model-name").first(),
   ).toHaveText("DeepSeek V4 Flash");
   const saved = await page.evaluate(() =>
     (window as any).calls.filter((call: any) => call.name === "settings"),
@@ -516,7 +515,7 @@ test("the first visit asks once, and turning summaries on starts with the chat m
     (await dialog.locator(selector).first().boundingBox())!.x;
   expect(
     Math.abs(
-      (await edge(".report-settings-heading > div")) -
+      (await edge(".report-settings-model .report-settings-copy > div")) -
         (await edge("#report-summary-hint")),
     ),
   ).toBeLessThanOrEqual(1);
@@ -552,70 +551,78 @@ test("skipping the first-visit question keeps summaries off and leaves the setti
   ).toHaveCount(0);
 });
 
-test("summary settings reveal long model names without squeezing the controls", async ({
-  page,
-}) => {
+test("summary settings cut long model names short", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 600 });
   await openInsights(page, 7, { modelName: longModelName });
   await page
     .getByRole("button", { name: "AI summary settings", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
-  const label = dialog.locator(".report-settings-model > .truncate").first();
+  const label = dialog
+    .locator(".report-settings-model .chat-model-name")
+    .first();
   await expect(label).toHaveText(longModelName);
   await expect
     .poll(() => label.evaluate((el) => el.scrollWidth > el.clientWidth))
     .toBe(true);
-  await label.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
-  await expect(label).toBeFocused();
-  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(
-    longModelName,
-  );
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await dialog.locator(".report-settings-thinking").click();
-  await expect(
-    page.getByRole("menuitemradio", { name: "High", exact: true }),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
-  const model = dialog.locator(".report-settings-model");
-  const actions = dialog.locator(".report-settings-actions");
-  const bounds = await model.boundingBox();
-  const buttons = await actions.boundingBox();
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(buttons!.x);
+  const row = await dialog.locator(".report-settings-model").boundingBox();
+  const trigger = await dialog
+    .getByRole("button", { name: "Choose model" })
+    .boundingBox();
+  expect(trigger!.x + trigger!.width).toBeLessThanOrEqual(row!.x + row!.width);
 });
 
-// The add button reads as the list's next row, so its plus and label line up
-// with the rows' provider icons and model names.
-test("adding a summary model lines up with the models above", async ({
+test("the background model can be cleared from Insights, but not the chat model", async ({
   page,
 }) => {
-  await openInsights(page, 7, { summary: true });
-  await page
-    .getByRole("button", { name: "AI summary settings", exact: true })
-    .click();
-  const models = page.getByRole("dialog").locator(".report-settings-models");
-  await expect(models.locator("li")).toHaveCount(1);
-  const edges = await models.evaluate((root) => {
-    const left = (selector: string, scope: Element = root) =>
-      scope.querySelector(selector)!.getBoundingClientRect().left;
-    const row = root.querySelector("li")!;
-    const add = root.querySelector(".report-settings-add button")!;
-    const range = document.createRange();
-    range.selectNodeContents(
-      [...add.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!,
+  await openInsights(page, 7, { firstVisit: true });
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "AI summary" });
+  const choose = dialog.getByRole("button", { name: "Choose model" });
+  const clear = page.getByRole("button", { name: "Clear model", exact: true });
+  await clear.click();
+  await expect(choose).toHaveText("Choose model");
+  const saved = await page.evaluate(() =>
+    (window as any).calls.filter((call: any) => call.name === "settings"),
+  );
+  expect(saved.at(-1).input).toEqual({ backgroundModels: [] });
+  // A first choice keeps the picker open, so thinking can be set right away.
+  // It also stays exactly where it opened, above or below.
+  const picker = page.locator(".chat-model-picker");
+  const settled = async () => {
+    await picker.evaluate((el) =>
+      Promise.all(el.getAnimations().map((animation) => animation.finished)),
     );
-    return {
-      icon: left('[data-slot="provider-icon"]', row),
-      name: left(".report-settings-model > .truncate", row),
-      plus: left("svg", add),
-      label: range.getBoundingClientRect().left,
-    };
-  });
-  expect(Math.abs(edges.plus - edges.icon)).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(edges.label - edges.name)).toBeLessThanOrEqual(0.5);
+    return picker.boundingBox();
+  };
+  for (const height of [1000, 640]) {
+    if (await clear.isVisible()) await clear.click();
+    await page.setViewportSize({ width: 1280, height });
+    await choose.click();
+    const opened = await settled();
+    expect(opened!.y).toBeGreaterThanOrEqual(0);
+    expect(opened!.y + opened!.height).toBeLessThanOrEqual(height);
+    await page
+      .getByRole("button", { name: "DeepSeek V4 Flash", exact: true })
+      .click();
+    await expect(clear).toBeVisible();
+    expect(await settled()).toEqual(opened);
+    if (height === 1000) await page.keyboard.press("Escape");
+  }
+  await page.getByRole("button", { name: "Thinking level" }).click();
+  await page.getByRole("radio", { name: "High", exact: true }).click();
+  await expect(choose).toContainText("High");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".chat-model-picker")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+
+  await page.getByRole("button", { name: "New chat" }).first().click();
+  await page.getByRole("button", { name: "Choose model", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Manage models", exact: true }),
+  ).toBeVisible();
+  await expect(clear).toHaveCount(0);
 });
 
 test("short model names show no hint, and the summary separator is evenly spaced", async ({
@@ -663,7 +670,7 @@ test("short model names show no hint, and the summary separator is evenly spaced
     .click();
   const name = page
     .getByRole("dialog")
-    .locator(".report-settings-model > .truncate")
+    .locator(".report-settings-model .chat-model-name")
     .first();
   await name.hover();
   await page.waitForTimeout(800);
@@ -813,3 +820,47 @@ for (const width of [1280, 1000]) {
     }
   });
 }
+
+test("the model picker scrolls instead of growing with many models", async ({
+  page,
+}) => {
+  await mockWorklens(page);
+  await page.addInitScript(() => {
+    const invoke = (window as any).worklens.invoke;
+    (window as any).worklens.invoke = async (name: string, input: any) => {
+      const result = await invoke(name, input);
+      if (name === "bootstrap") {
+        const { models } = result.providers[0];
+        for (let i = 0; i < 60; i++)
+          models.push({ ...models[0], id: `many-${i}`, name: `Many ${i}` });
+      }
+      return result;
+    };
+  });
+  await page.goto("/");
+  for (const height of [900, 480]) {
+    await page.setViewportSize({ width: 1280, height });
+    await page
+      .getByRole("button", { name: "Choose model", exact: true })
+      .click();
+    const picker = page.locator(".chat-model-picker");
+    await expect(picker.getByText("Many 59")).toBeAttached();
+    await picker.evaluate((el) =>
+      Promise.all(el.getAnimations().map((animation) => animation.finished)),
+    );
+    const box = (await picker.boundingBox())!;
+    expect(box.height).toBeLessThanOrEqual(390);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(
+      await picker
+        .locator(".chat-model-results")
+        .evaluate((el) => el.scrollHeight > el.clientHeight),
+    ).toBe(true);
+    await expect(
+      picker.getByRole("button", { name: "Manage models" }),
+    ).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+  }
+});

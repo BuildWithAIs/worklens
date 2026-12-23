@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { OAuthCredential } from "@earendil-works/pi-ai";
-import { ProviderService } from "../src/main/providers";
+import {
+  ProviderService,
+  registerAzureCompatibility,
+} from "../src/main/providers";
 import { SecureCredentials } from "../src/main/storage";
 import type { AuthStep } from "../src/shared/contracts";
 import { installationId } from "../src/main/installation-id";
@@ -34,6 +37,7 @@ async function setup() {
     modelsPath: null,
     refreshOnCreate: false,
   });
+  registerAzureCompatibility(runtime);
   const events: AuthStep[] = [];
   const service = new ProviderService(runtime, credentials, (step) =>
     events.push(step),
@@ -56,6 +60,20 @@ async function setup() {
   };
   return { credentials, runtime, service, seed, prompt, events };
 }
+
+test("Azure keeps the saved provider ID for credentials and chat models", async () => {
+  const { runtime, service, seed } = await setup();
+  const id = "azure-openai-responses";
+  await seed(id);
+  const azure = (await service.list()).filter((item) =>
+    [id, "azure"].includes(item.id),
+  );
+  expect(azure).toHaveLength(1);
+  expect(azure[0]).toMatchObject({ id, configured: true });
+  const model = azure[0].models.find((item) => item.available)!;
+  expect(runtime.getModel(id, model.id)?.provider).toBe(id);
+  expect((await runtime.getAuth(id))?.auth.apiKey).toBe("isolated-placeholder");
+});
 
 for (const provider of [
   "openrouter",

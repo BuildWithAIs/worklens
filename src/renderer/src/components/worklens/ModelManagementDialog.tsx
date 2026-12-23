@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -42,6 +43,30 @@ import type {
   Settings,
 } from "../../../../shared/contracts";
 
+import {
+  compareModels,
+  newModelLifetime,
+} from "../../../../shared/model-catalog";
+
+function freshIds(settings: Settings, provider: string) {
+  const catalog = settings.modelCatalogs?.[provider];
+  const now = Date.now();
+  return new Set(
+    catalog?.new.filter(
+      (id) => now - (catalog.discoveredAt?.[id] ?? now) < newModelLifetime,
+    ),
+  );
+}
+
+type Row = ProviderInfo["models"][number] & { fresh: boolean };
+function compareRows(a: Row, b: Row) {
+  return (
+    Number(b.available) - Number(a.available) ||
+    Number(b.available && b.fresh) - Number(a.available && a.fresh) ||
+    compareModels(a, b)
+  );
+}
+
 export function ModelManagementDialog({
   provider,
   settings,
@@ -52,7 +77,7 @@ export function ModelManagementDialog({
 }: {
   provider: ProviderInfo;
   settings: Settings;
-  onClose: () => void;
+  onClose: (seen: string[]) => void;
   onSaved: () => Promise<void>;
   onRefresh: () => Promise<Bootstrap>;
   onRefreshed: (added: number) => void;
@@ -68,26 +93,14 @@ export function ModelManagementDialog({
   // not select or acknowledge models the user has not seen in this dialog.
   const [catalog, setCatalog] = useState(() => {
     const hidden = new Set(settings.hiddenModels ?? []);
-    const fresh = new Set(settings.modelCatalogs?.[provider.id]?.new ?? []);
-    const priority = (model: {
-      selected: boolean;
-      available: boolean;
-      fresh: boolean;
-    }) =>
-      !model.selected && model.available
-        ? model.fresh
-          ? 0
-          : 1
-        : model.selected
-          ? 2
-          : 3;
+    const fresh = freshIds(settings, provider.id);
     return provider.models
       .map((model) => ({
         ...model,
         selected: !hidden.has(`${provider.id}/${model.id}`),
         fresh: fresh.has(model.id),
       }))
-      .sort((a, b) => priority(a) - priority(b));
+      .sort(compareRows);
   });
   const [selected, setSelected] = useState(
     () => new Set(catalog.filter((m) => m.selected).map((m) => m.id)),
@@ -112,6 +125,32 @@ export function ModelManagementDialog({
     () => new Set(matches.map((m) => m.id)),
     [matches],
   );
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const seen = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    if (!root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+            seen.current.add((entry.target as HTMLElement).dataset.newModel!);
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { root, threshold: 0.5 },
+    );
+    root
+      .querySelectorAll("[data-new-model]")
+      .forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [root, catalog]);
+  const close = () => {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    onClose([...seen.current]);
+  };
   const toSelect = matches.filter((m) => m.available && !selected.has(m.id));
   const toClear = matches.filter((m) => selected.has(m.id));
   const toggle = useCallback((ids: string[], checked: boolean) => {
@@ -129,9 +168,7 @@ export function ModelManagementDialog({
       const next = await onRefresh();
       const updated = next.providers.find((item) => item.id === provider.id);
       if (!updated) throw new Error(t("settings.modelCatalogUnavailable"));
-      const fresh = new Set(
-        next.settings.modelCatalogs?.[provider.id]?.new ?? [],
-      );
+      const fresh = freshIds(next.settings, provider.id);
       const previousIds = new Set(catalog.map((model) => model.id));
       const incoming = new Map(
         updated.models.map((model) => [model.id, model]),
@@ -142,23 +179,19 @@ export function ModelManagementDialog({
           ...model,
           selected: false,
           fresh: fresh.has(model.id),
-        }))
-        .sort(
-          (a, b) =>
-            Number(b.available) - Number(a.available) ||
-            Number(b.fresh) - Number(a.fresh),
-        );
+        }));
       // Keep all existing draft choices, even if a refreshed directory omits
       // a model temporarily. Missing entries remain visible as unavailable.
-      setCatalog([
-        ...added.filter((model) => model.available),
-        ...catalog.map((model) => ({
-          ...model,
-          ...(incoming.get(model.id) ?? { available: false }),
-          fresh: fresh.has(model.id),
-        })),
-        ...added.filter((model) => !model.available),
-      ]);
+      setCatalog(
+        [
+          ...added,
+          ...catalog.map((model) => ({
+            ...model,
+            ...(incoming.get(model.id) ?? { available: false }),
+            fresh: fresh.has(model.id),
+          })),
+        ].sort(compareRows),
+      );
       onRefreshed(added.length);
     } catch (error) {
       const failure = settingsFailure(
@@ -182,6 +215,7 @@ export function ModelManagementDialog({
     try {
       await window.worklens.invoke("modelSelection", {
         provider: provider.id,
+        seen: [...seen.current],
         reviewed: catalog.map((m) => m.id),
         selected: [...selected],
       });
@@ -205,7 +239,7 @@ export function ModelManagementDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving.current) onClose();
+        if (!open) close();
       }}
     >
       <DialogContent
@@ -305,6 +339,7 @@ export function ModelManagementDialog({
             </div>
           </div>
           <div
+            ref={setRoot}
             className="settings-model-options"
             style={
               {
@@ -316,7 +351,11 @@ export function ModelManagementDialog({
               {/* Keep controls mounted while filtering; hidden results leave
                   both the layout and keyboard/accessibility navigation. */}
               {catalog.map((model) => (
-                <div key={model.id} hidden={!matchedIds.has(model.id)}>
+                <div
+                  key={model.id}
+                  data-new-model={model.fresh ? model.id : undefined}
+                  hidden={!matchedIds.has(model.id)}
+                >
                   <ModelOption
                     model={model}
                     modelId={`${id}-${model.id}`}
@@ -341,7 +380,7 @@ export function ModelManagementDialog({
           </div>
         </FieldSet>
         <DialogFooter>
-          <Button variant="outline" disabled={disabled} onClick={onClose}>
+          <Button variant="outline" disabled={disabled} onClick={close}>
             {t("common.cancel")}
           </Button>
           <Button disabled={disabled} onClick={() => void submit()}>

@@ -121,22 +121,29 @@ export type BackgroundEffectName =
   | "silk"
   | "caustics"
   | "nebula";
-export interface PersonalMemory {
+/** The longest memory document, in characters. Chats receive all of it. */
+export const MEMORY_LIMIT = 8000;
+/** A rewritten memory document, stored only once the person saves it. */
+export interface MemoryProposal {
   id: string;
-  text: string;
-  sources: string[];
-  origin: "manual" | "automatic" | "review";
-  updated: number;
-  scope: "global";
+  document: string;
+  /** Chats read for it. */
+  sampled: number;
+  tokens: number;
 }
-export type MemorySuggestion = PersonalMemory & { replaces?: string[] };
 export interface Personalization {
   revision: number;
   name: string;
   soul: string;
   use: boolean;
   automatic: boolean;
-  entries: PersonalMemory[];
+  /** Everything WorkLens remembers, as Markdown. */
+  document: string;
+  updated?: number;
+  /** The document without automatic updates not seen yet, if there are any. */
+  before?: string | null;
+  /** The document before its last change, to show what an update did. */
+  previous?: string;
   lastRun?: number;
   failed?: boolean;
   tokens?: number;
@@ -144,10 +151,19 @@ export interface Personalization {
 export type MemoryChange =
   | { action: "profile"; name: string; soul: string }
   | { action: "use" | "automatic"; enabled: boolean }
-  | { action: "put"; id?: string; text: string }
-  | { action: "delete"; id: string }
-  | { action: "clear" }
-  | { action: "accept"; ids: string[] };
+  /** Automatic updates have been shown. */
+  | { action: "seen" }
+  /** Adds one memory to the end of the document. */
+  | { action: "put"; text: string }
+  /** Saves the editor. `base` is the document it was opened with. */
+  | {
+      action: "write";
+      base: string;
+      text: string;
+      proposal?: string;
+      /** Keeps the stored document as the previous version. */
+      checkpoint?: boolean;
+    };
 export interface Settings {
   backgroundModels?: ReportSummaryModel[];
   version: 1;
@@ -158,7 +174,10 @@ export interface Settings {
   riskAccepted: boolean;
   defaults?: Selection;
   hiddenModels?: string[];
-  modelCatalogs?: Record<string, { known: string[]; new: string[] }>;
+  modelCatalogs?: Record<
+    string,
+    { known: string[]; new: string[]; discoveredAt?: Record<string, number> }
+  >;
   lastConversation?: string;
   pinnedConversationIds?: string[];
   /** Legacy names, migrated by SkillsService when matching files are found. */
@@ -171,6 +190,11 @@ export interface Settings {
   reportSummary?: { enabled: boolean; models: ReportSummaryModel[] };
   [key: string]: unknown;
 }
+/** The one model that Insights and Memory use. Older settings list more. */
+export const backgroundModel = (settings: Settings) =>
+  (settings.backgroundModels ?? settings.reportSummary?.models ?? [])[0] as
+    | ReportSummaryModel
+    | undefined;
 export interface ProxySettings {
   mode: "system" | "custom" | "off";
   /** Custom HTTP or HTTPS proxy origin, e.g. http://127.0.0.1:7890. */
@@ -529,7 +553,12 @@ export interface Requests {
   bootstrap: { input: undefined; output: Bootstrap };
   settings: { input: Partial<Settings>; output: Settings };
   modelSelection: {
-    input: { provider: string; reviewed: string[]; selected: string[] };
+    input: {
+      provider: string;
+      reviewed: string[];
+      selected: string[];
+      seen?: string[];
+    };
     output: Settings;
   };
   providers: { input: undefined; output: ProviderInfo[] };
@@ -577,8 +606,8 @@ export interface Requests {
     output: Personalization;
   };
   organizeMemory: {
-    input: { days: number; revision: number; merge?: boolean };
-    output: { items: MemorySuggestion[]; sampled: number; tokens: number };
+    input: { document: string };
+    output: MemoryProposal;
   };
   /** Stops a manual organization; it then fails with MEMORY_CANCELLED. */
   cancelMemory: { input: undefined; output: void };

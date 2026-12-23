@@ -7,6 +7,7 @@ import {
   formatAgo,
   formatShare,
   niceTicks,
+  formatElapsed,
 } from "../src/renderer/src/lib/overview-format";
 
 // Monday 26 October 2026, mid-afternoon.
@@ -91,4 +92,13 @@ describe("overview axis ticks", () => {
     // 2.5 would label 3 and 8 once rounded to whole tokens.
     expect(niceTicks(10)).toEqual([0, 5, 10]);
   });
+});
+
+test("elapsed time counts whole hours past midnight", () => {
+  const hour = 3600000;
+  const ago = (ms: number, locale = "en") => formatElapsed(0, ms, locale);
+  expect(ago(59000)).toBeUndefined();
+  expect(ago(23.5 * hour)).toBe("23 hr. ago");
+  expect(ago(24 * hour)).toBe("1 day ago");
+  expect(ago(23 * hour, "zh-CN")).toBe("23小时前");
 });

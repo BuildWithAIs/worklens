@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   mkdtemp,
   readFile,
@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { AgentService } from "../src/main/agent-service";
-import { SecureCredentials, redactStrings } from "../src/main/storage";
+import { ProviderService } from "../src/main/providers";
+import {
+  ModelCache,
+  SecureCredentials,
+  redactStrings,
+} from "../src/main/storage";
 import { resources } from "../src/main/resources";
 import { externalUrl, schemas } from "../src/main/validation";
 import { mockServer, fixtureModel } from "./mock-server";
@@ -68,6 +73,117 @@ async function waitEnd(events: ChatEvent[], id: string) {
   )!;
 }
 describe("PRD 012, 061, 062: process and credential boundaries", () => {
+  test("manual model refresh revalidates a fresh Copilot cache", async ({
+    onTestFinished,
+  }) => {
+    const directory = await mkdtemp(join(tmpdir(), "worklens-model-refresh-"));
+    const provider = "github-copilot";
+    const credentials = new SecureCredentials(join(directory, "credentials"), {
+      isEncryptionAvailable: () => true,
+      encryptString: (value: string) => Buffer.from(value),
+      decryptString: (value: Buffer) => value.toString(),
+    });
+    const modelsStore = new ModelCache(join(directory, "models"));
+    const baseModel = {
+      ...fixtureModel,
+      provider,
+      api: "openai-responses" as const,
+      baseUrl: "https://example.test",
+    };
+    const cached = { ...baseModel, id: "sample-cached" };
+    const added = { ...baseModel, id: "sample-added" };
+    const restricted = { ...baseModel, id: "sample-restricted" };
+    const sol = "gpt-6.2-sol";
+    const astra = "gpt-6.2-astra";
+    await modelsStore.write(provider, {
+      models: [cached],
+      checkedAt: Date.now(),
+      lastModified: Date.parse("2099-01-01"),
+      etag: '"sample-v1"',
+    });
+    await credentials.modify(provider, async () => ({
+      type: "oauth",
+      access: "sample-access",
+      refresh: "sample-refresh",
+      expires: Date.now() + 600_000,
+      availableModelIds: [cached.id, sol],
+    }));
+    const fetchCatalog = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        const endpoint = new URL(String(url));
+        if (endpoint.pathname === "/copilot_internal/v2/token")
+          return Response.json({
+            token: "sample-token",
+            expires_at: Math.floor(Date.now() / 1000) + 3600,
+          });
+        if (endpoint.pathname === "/models")
+          return Response.json({
+            data: [cached.id, added.id, sol].map((id) => ({
+              id,
+              model_picker_enabled: true,
+            })),
+          });
+        expect(String(url)).toBe(
+          "https://example.test/api/models/providers/github-copilot?types=chat%2Cimage%2Cclassifier",
+        );
+        expect(new Headers(init?.headers).get("if-none-match")).toBe(
+          '"sample-v1"',
+        );
+        return Response.json(
+          {
+            models: [
+              cached,
+              added,
+              restricted,
+              { ...baseModel, id: sol, name: "Updated Sol" },
+            ],
+          },
+          {
+            headers: {
+              "Last-Modified": new Date("2099-01-02").toUTCString(),
+              ETag: '"sample-v2"',
+            },
+          },
+        );
+      });
+    onTestFinished(() => fetchCatalog.mockRestore());
+    const runtime = await ModelRuntime.create({
+      credentials,
+      modelsPath: null,
+      modelsStore,
+      catalogBaseUrl: "https://example.test",
+      allowModelNetwork: false,
+    });
+    const service = new ProviderService(runtime, credentials, () => {});
+
+    expect(runtime.getModel(provider, added.id)).toBeUndefined();
+    expect(runtime.getModel(provider, sol)?.api).toBe("openai-responses");
+    expect((await runtime.getAvailable(provider)).map(({ id }) => id)).toEqual([
+      sol,
+      cached.id,
+    ]);
+    expect(fetchCatalog).not.toHaveBeenCalled();
+    await service.refreshModels(provider);
+    expect(fetchCatalog).toHaveBeenCalledTimes(3);
+
+    const copilot = (await service.list()).find((item) => item.id === provider);
+    expect(copilot?.models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: added.id, available: true }),
+        expect.objectContaining({ id: restricted.id, available: false }),
+        expect.objectContaining({ id: astra, available: false }),
+        expect.objectContaining({
+          id: sol,
+          name: "Updated Sol",
+          available: true,
+        }),
+      ]),
+    );
+    expect(await modelsStore.read(provider)).toMatchObject({
+      etag: '"sample-v2"',
+    });
+  });
   test("Copilot catalog IDs stay distinct after OAuth credential redaction", async () => {
     const directory = await mkdtemp(join(tmpdir(), "worklens-copilot-ids-"));
     const store = new SecureCredentials(directory, {

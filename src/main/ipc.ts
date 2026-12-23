@@ -1,3 +1,4 @@
+import { backgroundModel } from "../shared/contracts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { dialog, nativeTheme, shell, type BrowserWindow } from "electron";
@@ -197,17 +198,13 @@ export function requestHandlers(context: RequestContext): RequestHandlers {
     personal: () => agents.memory.read(),
     changeMemory: ({ revision, change }) =>
       agents.memory.change(revision, change),
-    organizeMemory: ({ days, revision, merge }) =>
-      agents.memory.organize(days, revision, false, merge),
+    organizeMemory: ({ document }) => agents.memory.organize(document),
     cancelMemory: () => agents.memory.cancel(),
     reportSummary: (input) => agents.reportSummary(input),
     generateReportSummary: (input) => {
       const settings = state.value.reportSummary;
       if (!settings?.enabled) throw new Error("REPORT_SUMMARY_DISABLED");
-      return agents.generateReportSummary(
-        input,
-        state.value.backgroundModels ?? settings.models,
-      );
+      return agents.generateReportSummary(input, backgroundModel(state.value));
     },
     send: (input) => agents.send(input),
     editMessage: (input) => agents.editMessage(input),

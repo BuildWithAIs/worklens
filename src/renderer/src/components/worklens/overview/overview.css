@@ -705,8 +705,7 @@ button[data-slot="overview-button"]:disabled {
 .overview-summary-details::before {
   content: " ";
 }
-.overview-summary-meta:focus-visible,
-.report-settings-model > .truncate:focus-visible {
+.overview-summary-meta:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

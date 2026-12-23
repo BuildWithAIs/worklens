@@ -236,15 +236,14 @@ describe("report summaries", () => {
     themes: [{ title: "Plan", description: "", conversations: ["c1"] }],
   });
 
-  test("tries models in order, skips unavailable ones, and saves the summary", async () => {
-    const { root, calls, summaries } = await setup([new Error("busy"), reply]);
+  test("saves the summary", async () => {
+    const { root, calls, summaries } = await setup([reply]);
     const digests = [digest("a", ["one"])];
-    const state = await summaries.generate(digests, request, [
-      { provider: "p", model: "missing" },
-      { provider: "p", model: "first" },
-      { provider: "p", model: "second" },
-    ]);
-    expect(calls).toEqual(["first", "second"]);
+    const state = await summaries.generate(digests, request, {
+      provider: "p",
+      model: "second",
+    });
+    expect(calls).toEqual(["second"]);
     expect(state).toMatchObject({
       stale: false,
       conversations: 1,
@@ -395,17 +394,20 @@ describe("report summaries", () => {
     ).toBeUndefined();
   });
 
-  test("reports a reason when no model can produce a summary", async () => {
+  test("reports why there is no summary", async () => {
     const { summaries } = await setup(["no json here"]);
     const digests = [digest("a", ["one"])];
-    await expect(summaries.generate(digests, request, [])).rejects.toThrow(
-      "REPORT_SUMMARY_NO_MODELS",
-    );
     await expect(
-      summaries.generate(digests, request, [{ provider: "p", model: "only" }]),
+      summaries.generate(digests, request, undefined),
+    ).rejects.toThrow("REPORT_SUMMARY_NO_MODELS");
+    await expect(
+      summaries.generate(digests, request, { provider: "p", model: "missing" }),
+    ).rejects.toThrow("REPORT_SUMMARY_FAILED");
+    await expect(
+      summaries.generate(digests, request, { provider: "p", model: "only" }),
     ).rejects.toThrow("REPORT_SUMMARY_INVALID");
     await expect(
-      summaries.generate([], request, [{ provider: "p", model: "only" }]),
+      summaries.generate([], request, { provider: "p", model: "only" }),
     ).rejects.toThrow("REPORT_SUMMARY_EMPTY");
     expect(await summaries.read(digests, request)).toMatchObject({
       summary: undefined,
@@ -414,7 +416,7 @@ describe("report summaries", () => {
   });
 });
 
-test("report settings accept up to five summary models", () => {
+test("report settings accept lists saved by earlier versions", () => {
   const model = { provider: "p", model: "m" };
   expect(
     schemas.settings.safeParse({

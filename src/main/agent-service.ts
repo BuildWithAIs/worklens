@@ -253,12 +253,12 @@ export class AgentService {
     private jevConsent?: JevConsent,
     private mcp?: McpService,
     private codemodeEnabled: () => boolean = () => true,
-    backgroundModels: () => ReportSummaryModel[] = () => [],
+    backgroundModel: () => ReportSummaryModel | undefined = () => undefined,
   ) {
     this.memory = new PersonalMemoryService(
       paths.userData,
       modelRuntime,
-      backgroundModels,
+      backgroundModel,
       redact,
       async () =>
         (await this.overviewIndex.read(this.paths, this.lookupModel)).digests,
@@ -706,14 +706,14 @@ export class AgentService {
   }
   async generateReportSummary(
     request: ReportSummaryRequest,
-    models: readonly ReportSummaryModel[],
+    model: ReportSummaryModel | undefined,
   ) {
     const { digests } = await this.overviewIndex.read(
       this.paths,
       this.lookupModel,
     );
     return redactStrings(
-      await this.reportSummaries().generate(digests, request, models),
+      await this.reportSummaries().generate(digests, request, model),
       this.redact,
     );
   }
@@ -1113,8 +1113,8 @@ export class AgentService {
         {
           mcp: this.mcp,
           codemode: this.codemodeEnabled(),
-          personalization: (prompt) =>
-            this.memory.context(prompt, runtime.manager.getSessionId()),
+          personalization: () =>
+            this.memory.context(runtime.manager.getSessionId()),
           redact: this.redact,
         },
       );
@@ -1725,7 +1725,9 @@ export class AgentService {
             if (active.cancelled) return;
             await session.prompt(prompt, {
               preflightResult: () => {
-                if (active.cancelled) throw new Error("Run cancelled");
+                // Throwing here strands Pi in its starting state. Abort the
+                // newly created run if cancellation arrived during preflight.
+                if (active.cancelled) void session.abort();
               },
               expandPromptTemplates: !!skillCommand,
               images: images.map((image) => ({

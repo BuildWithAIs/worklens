@@ -171,7 +171,7 @@
   margin-top: 6px;
   font-weight: 400;
 }
-.personal-dialog textarea {
+.personal-field textarea {
   min-height: 130px;
 }
 .personal-dialog .personal-count {
@@ -183,193 +183,264 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.personal-row {
+/* Memory: one fixed-size window. Its views swap inside it and only the middle
+   scrolls, so the header and the buttons never move. */
+.personal-memory {
+  display: flex;
+  flex-direction: column;
+  height: min(620px, 85dvh);
+  overflow: hidden;
+}
+.personal-memory > * {
+  flex-shrink: 0;
+}
+/* The editor is the page itself, not a field on it. */
+.personal-memory > .personal-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 -16px -16px;
+}
+.personal-editor {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transition: opacity 0.2s ease;
+}
+.personal-editor[data-dimmed] {
+  opacity: 0.35;
+}
+.personal-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.personal-loading {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.personal-loading svg {
+  width: 28px;
+  height: 28px;
+}
+/* What AI changed: drawn over the text, never saved with it. */
+.personal-editor [data-change] {
+  --change: #2f9e62;
+  scroll-margin: 24px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--change) 13%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--change) 13%, transparent);
+}
+.personal-editor [data-change="changed"] {
+  --change: #c98612;
+}
+.personal-editor :is([data-change], .memory-original)[data-label]::after {
+  content: attr(data-label);
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--change, var(--muted)) 20%, transparent);
+  color: color-mix(in srgb, var(--change, var(--muted)) 65%, var(--text));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  text-decoration: none;
+}
+.personal-editor .tiptap .memory-original {
+  display: block;
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  user-select: none;
+}
+.personal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 -16px -16px;
+  padding: 6px 10px;
+  border-block: 1px solid var(--border);
+}
+.personal-editor .tiptap {
+  min-height: 100%;
+  padding: 16px 16px 24px;
+  font-size: 14px;
+  line-height: 1.7;
+  outline: none;
+}
+.personal-editor .tiptap > :first-child {
+  margin-top: 0;
+}
+.personal-dialog .personal-editor p {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.personal-editor :is(h1, h2, h3) {
+  margin: 20px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.personal-editor h1 {
+  font-size: 17px;
+}
+.personal-editor h3 {
+  font-size: 14px;
+}
+.personal-editor strong {
+  font-weight: 600;
+}
+.personal-editor :is(ul, ol) {
+  margin: 0 0 8px;
+  padding-left: 22px;
+}
+.personal-editor ul {
+  list-style: disc;
+}
+.personal-editor ol {
+  list-style: decimal;
+}
+.personal-dialog .personal-editor li > p {
+  margin: 0 0 2px;
+}
+.personal-dialog .personal-editor p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--faint);
+  pointer-events: none;
+}
+/* Results and problems, right above the text they are about. */
+.personal-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -16px -16px;
+  padding: 6px 10px 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--hover);
+}
+.personal-notice > svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.personal-dialog .personal-notice p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+}
+.personal-notice[data-error] {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+.personal-notice[data-error] > svg {
+  color: var(--danger);
+}
+/* Which model organizes memory: one small card with its own way out. */
+.personal-setup {
+  display: grid;
+  gap: 12px;
+  width: min(360px, 100%);
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px #0000001f;
+}
+.personal-setup-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+  margin-right: -6px;
 }
-.personal-memory-list .personal-row:last-child {
-  border-bottom: 0;
+.personal-setup-head strong {
+  font-size: 15px;
+  font-weight: 550;
 }
-/* Review: one suggestion per row, with its source on one line. */
-.personal-suggestions {
-  display: grid;
-}
-.personal-suggestion {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
-.personal-suggestion:last-child {
-  border-bottom: 0;
-}
-.personal-suggestion > [data-slot="checkbox"] {
-  margin-top: 3px;
-}
-.personal-suggestion > span {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  line-height: 1.55;
-}
-.personal-dialog .personal-source {
-  overflow: hidden;
-  color: var(--faint);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.personal-replaced {
-  display: grid;
-  gap: 2px;
-  color: var(--faint);
-  font-size: 12.5px;
-}
-.personal-replaced s {
-  text-decoration-color: color-mix(in srgb, var(--faint) 60%, transparent);
-}
-.personal-quote {
-  padding: 10px 12px;
-  border-left: 2px solid var(--border);
-  border-radius: 2px;
-  background: var(--hover);
-  overflow-wrap: anywhere;
-}
-.personal-memory-empty {
-  padding: 20px 0;
-  text-align: center;
-}
-
-/* Organize dialog: choices as segmented controls, then where the data goes. */
-.personal-options {
-  display: grid;
-  gap: 10px;
-}
-.personal-segments {
-  display: flex;
-  gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 3px;
+.personal-setup .chat-model-trigger {
+  width: 100%;
+  max-width: none;
+  height: 40px;
+  justify-content: flex-start;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--hover);
 }
-.personal-segment {
-  padding: 5px 12px;
-  border: 0;
-  background: transparent;
-  border-radius: 7px;
+.personal-setup .chat-model-trigger > svg:last-child:not(:first-child) {
+  margin-left: auto;
+}
+.personal-setup-info {
+  vertical-align: -3px;
+  color: var(--faint);
+  cursor: help;
+}
+.personal-setup-info:hover {
+  color: var(--text);
+}
+.personal-setup-info svg {
+  width: 15px;
+  height: 15px;
+}
+.personal-footer {
+  align-items: center;
+}
+.personal-footer > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
   color: var(--muted);
   font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
 }
-.personal-segment:hover:not([data-disabled]) {
+.personal-footer > span[data-ask] {
   color: var(--text);
+  font-weight: 500;
 }
-.personal-segment[data-checked] {
-  color: var(--text);
-  background: var(--surface);
-  box-shadow:
-    0 1px 2px #0000001a,
-    0 0 0 1px var(--border);
+.personal-footer .personal-discard,
+.personal-footer .personal-discard:hover {
+  background: #d92d20;
+  color: #fff;
 }
-.personal-segment:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+.personal-footer .personal-discard:hover {
+  background: #b42318;
 }
-.personal-segment[data-disabled] {
-  cursor: default;
-  opacity: 0.6;
+.personal-updated {
+  color: var(--muted);
+  font-size: 13px;
 }
+.personal-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+/* Clears the dialog's close button. */
+.personal-memory .personal-heading {
+  margin-top: -6px;
+  padding-right: 28px;
+}
+/* The model that automatic updates send to. */
 .personal-models {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-.personal-models-label {
-  flex-shrink: 0;
-  padding-top: 1px;
-  color: var(--faint);
-  font-size: 12.5px;
-}
-.personal-models ul {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.personal-models li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 13px;
-}
-.personal-models li > [data-slot="provider-icon"] {
+.personal-models > [data-slot="provider-icon"] {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-}
-.personal-models-tag {
-  flex-shrink: 0;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--hover);
-  color: var(--faint);
-  font-size: 11.5px;
-  line-height: 18px;
-}
-.personal-dialog .personal-privacy {
-  color: var(--faint);
-  font-size: 12.5px;
-}
-
-@container (max-width: 540px) {
-  .personal-pair {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* While a step (edit, delete, organize) is open over the memory list, the
-   list recedes so it reads as behind, not beside, the step. */
-.personal-dialog {
-  transition:
-    scale 0.15s ease,
-    filter 0.15s ease;
-}
-.personal-dialog[data-nested-dialog-open] {
-  scale: 0.96;
-  filter: brightness(0.94);
-}
-:root[data-theme="dark"] .personal-dialog[data-nested-dialog-open] {
-  filter: brightness(0.7);
-}
-@media (prefers-reduced-motion: reduce) {
-  .personal-dialog {
-    transition: none;
-  }
-}
-
-/* The dialog's title and description already name and explain the list. */
-.personal-dialog .report-settings {
-  border: 0;
-}
-.personal-dialog .report-settings-models {
-  padding: 0;
-}
-.personal-dialog .report-settings-heading {
-  display: none;
 }

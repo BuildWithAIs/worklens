@@ -67,6 +67,7 @@ export async function resources(
         : []),
       (pi) => {
         pi.on("before_agent_start", async (event) => {
+          if (event.messageType !== "user") return;
           const extra = await options.personalization?.(event.prompt);
           if (extra) return { systemPrompt: event.systemPrompt + "\n" + extra };
         });

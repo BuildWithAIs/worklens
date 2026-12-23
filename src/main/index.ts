@@ -20,9 +20,10 @@ import {
   redactStrings,
 } from "./storage";
 import { AgentService } from "./agent-service";
-import { ProviderService } from "./providers";
+import { ProviderService, registerAzureCompatibility } from "./providers";
 import { schemas, externalUrl } from "./validation";
 import { binaryRequests, requestHandlers } from "./ipc";
+import { backgroundModel } from "../shared/contracts";
 import type { ChatEvent, Requests } from "../shared/contracts";
 import { ChatUpdates } from "./chat-updates";
 import { createConnectors } from "./connectors";
@@ -145,8 +146,11 @@ else {
         modelsPath: null,
         modelsStore: new ModelCache(join(paths.userData, "model-cache")),
         allowModelNetwork: false,
+        refreshOnCreate: false,
         modelRefreshTimeoutMs: 15000,
       });
+      registerAzureCompatibility(runtime);
+      await runtime.refresh({ allowNetwork: false });
       const broadcast = (channel: string, event: unknown) => {
         if (window && !window.isDestroyed())
           window.webContents.send(channel, event);
@@ -166,10 +170,7 @@ else {
         connectors.jevConsent,
         mcpService,
         () => state.value.codemodeEnabled !== false,
-        () =>
-          state.value.backgroundModels ??
-          state.value.reportSummary?.models ??
-          [],
+        () => backgroundModel(state.value),
       );
       agents = agentService;
       await agentService.initialize();

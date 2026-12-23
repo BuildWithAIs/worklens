@@ -35,8 +35,15 @@ for (const theme of ["light", "dark"]) {
         .click();
       await expect(nav.locator("nav button")).toHaveText(
         language === "en"
-          ? ["General", "Connectors", "Providers", "Models", "Skills"]
-          : ["通用", "连接器", "供应商", "模型", "技能"],
+          ? [
+              "General",
+              "Personalization",
+              "Connectors",
+              "Providers",
+              "Models",
+              "Skills",
+            ]
+          : ["通用", "个性化", "连接器", "供应商", "模型", "技能"],
       );
       const content = page.locator('[data-section="connections"]');
       await expect(content.locator("[data-mcp-settings]")).not.toBeVisible();

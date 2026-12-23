@@ -71,9 +71,7 @@ export const schemas = {
   cancelMemory: z.undefined(),
   organizeMemory: z
     .object({
-      days: z.number().int().min(0).max(3660),
-      merge: z.boolean().optional(),
-      revision,
+      document: z.string().max(100000),
     })
     .strict(),
   changeMemory: z
@@ -93,19 +91,20 @@ export const schemas = {
             enabled: z.boolean(),
           })
           .strict(),
+        z.object({ action: z.literal("seen") }).strict(),
         z
           .object({
             action: z.literal("put"),
-            id: id.optional(),
             text: z.string().trim().min(1).max(400),
           })
           .strict(),
-        z.object({ action: z.literal("delete"), id }).strict(),
-        z.object({ action: z.literal("clear") }).strict(),
         z
           .object({
-            action: z.literal("accept"),
-            ids: z.array(id).min(1).max(12),
+            action: z.literal("write"),
+            base: z.string().max(100000),
+            text: z.string().max(100000),
+            proposal: id.optional(),
+            checkpoint: z.boolean().optional(),
           })
           .strict(),
       ]),
@@ -187,6 +186,7 @@ export const schemas = {
   modelSelection: z
     .object({
       provider: z.string().min(1).max(200),
+      seen: z.array(z.string().min(1).max(400)).max(10000).optional(),
       reviewed: z.array(z.string().min(1).max(400)).max(10000),
       selected: z.array(z.string().min(1).max(400)).max(10000),
     })
